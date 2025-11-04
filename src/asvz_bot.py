@@ -345,7 +345,7 @@ class AsvzEnroller:
             )
         )
 
-        login_before_enrollment_seconds = 2 * 59
+        login_before_enrollment_seconds = 301  # 5 minutes before enrollment start
         slp = round((enrollment_start - current_time).total_seconds())
         if (slp > login_before_enrollment_seconds):
             sleep_time = slp - login_before_enrollment_seconds
