@@ -739,24 +739,35 @@ def parse_and_validate_start_time(start_time) -> datetime:
 
 
 def get_geckodriver_path(proxy_url=None):
-    if proxy_url is not None:
-        logging.info(f"Using proxy: {proxy_url}")
-        http_client = CustomHttpClient(proxy=proxy_url)
-        download_manager = WDMDownloadManager(http_client)
+    # Always use the pre-installed geckodriver in container
+    system_path = "/usr/local/bin/geckodriver"
 
-    webdriver_manager = None
-    try:
-        webdriver_manager = GeckoDriverManager()
-        driver_path = webdriver_manager.install()
-        return driver_path
-    except Exception as e:
-        logging.error(f"Failed to get GeckoDriverManager: {e}")
+    import os
+    if os.path.exists(system_path):
+        logging.info(f"Using pre-installed geckodriver: {system_path}")
+        return system_path
+    else:
+        logging.warning(f"Pre-installed geckodriver not found at {system_path}, falling back to WebDriver Manager")
 
-    if webdriver_manager is None:
-        logging.error("Failed to find firefox")
-        exit(1)
+        # Your existing WebDriver Manager code as fallback
+        if proxy_url is not None:
+            logging.info(f"Using proxy: {proxy_url}")
+            http_client = CustomHttpClient(proxy=proxy_url)
+            download_manager = WDMDownloadManager(http_client)
 
-    return webdriver_manager.install()
+        webdriver_manager = None
+        try:
+            webdriver_manager = GeckoDriverManager()
+            driver_path = webdriver_manager.install()
+            return driver_path
+        except Exception as e:
+            logging.error(f"Failed to get GeckoDriverManager: {e}")
+
+        if webdriver_manager is None:
+            logging.error("Failed to find firefox")
+            exit(1)
+
+        return webdriver_manager.install()
 
 
 def main():
