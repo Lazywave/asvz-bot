@@ -142,7 +142,7 @@ class CustomHttpClient(HttpClient):
         """
         Add you own logic here like session or proxy etc.
         """
-        log("The call will be done with custom HTTP client")
+        print("The call will be done with custom HTTP client")
 
         if self.proxy:
             # If a proxy is provided, use it
@@ -337,26 +337,48 @@ class AsvzEnroller:
         )
 
     @staticmethod
-    def wait_until(enrollment_start):
-        current_time = datetime.today()
+    def wait_until(target_time):
+        login_before_enrollment_seconds = 301
+        wakeup_time = target_time - timedelta(seconds=login_before_enrollment_seconds)
 
-        logging.info("current time: {} {}".format(
-                current_time.date(), current_time.strftime("%H:%M:%S")
-            )
-        )
+        def precise_sleep(duration):
+            """Sleep with periodic time checks to compensate for drift"""
+            end_time = datetime.now() + timedelta(seconds=duration)
+            while datetime.now() < end_time:
+                remaining = (end_time - datetime.now()).total_seconds()
+                if remaining > 1:
+                    # Sleep in smaller chunks for long durations
+                    time.sleep(min(30, int(remaining)))
+                else:
+                    time.sleep(remaining)
+                    break
 
-        login_before_enrollment_seconds = 301  # 5 minutes before enrollment start
-        slp = round((enrollment_start - current_time).total_seconds())
-        if (slp > login_before_enrollment_seconds):
-            sleep_time = slp - login_before_enrollment_seconds
-            time_offset = timedelta(seconds=sleep_time)
-            logging.info(
-                "Sleep for {} seconds ({}) until {}".format(
-                    sleep_time, time_offset,
-                    (current_time + time_offset).strftime("%H:%M:%S")
-                )
-            )
-            time.sleep(sleep_time)
+        current_time = datetime.now()
+        sleep_duration = (wakeup_time - current_time).total_seconds()
+
+        if sleep_duration <= 0:
+            return
+
+        logging.info(f"Sleeping for {sleep_duration:.1f} seconds until {wakeup_time.strftime('%H:%M:%S')}")
+
+        if sleep_duration > 3600:  # Long sleep
+            # Break into 30-minute chunks with drift compensation
+            chunks = int(sleep_duration // 1800)
+            remainder = sleep_duration % 1800
+
+            for i in range(chunks):
+                precise_sleep(1800)
+                # Recalculate to account for any drift
+                new_remaining = (wakeup_time - datetime.now()).total_seconds()
+                if new_remaining <= 0:
+                    return
+
+            if remainder > 0:
+                precise_sleep(remainder)
+        else:
+            precise_sleep(sleep_duration)
+
+        logging.info(f"Woke up at {datetime.now().strftime('%H:%M:%S')}")
 
     def __init__(self, geckodriver, lesson_url, creds, proxy_url=None):
         self.geckodriver = geckodriver
