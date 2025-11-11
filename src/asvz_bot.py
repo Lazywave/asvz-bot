@@ -142,7 +142,7 @@ class CustomHttpClient(HttpClient):
         """
         Add you own logic here like session or proxy etc.
         """
-        print("The call will be done with custom HTTP client")
+        logging.info("The call will be done with custom HTTP client")
 
         if self.proxy:
             # If a proxy is provided, use it
@@ -338,7 +338,7 @@ class AsvzEnroller:
 
     @staticmethod
     def wait_until(target_time):
-        login_before_enrollment_seconds = 301
+        login_before_enrollment_seconds = 300
         wakeup_time = target_time - timedelta(seconds=login_before_enrollment_seconds)
 
         def precise_sleep(duration):
@@ -368,6 +368,7 @@ class AsvzEnroller:
 
             for i in range(chunks):
                 precise_sleep(1800)
+                logging.info("Recalibrating sleep, chunk {}/{}".format(i + 1, chunks))
                 # Recalculate to account for any drift
                 new_remaining = (wakeup_time - datetime.now()).total_seconds()
                 if new_remaining <= 0:
@@ -400,15 +401,19 @@ class AsvzEnroller:
         try:
             driver = AsvzEnroller.get_driver(self.geckodriver, self.proxy_url)
             driver.get(self.lesson_url)
-            driver.implicitly_wait(8)
+            driver.implicitly_wait(15)  # Increased from 8
             self.__organisation_login(driver)
             (
                 self.enrollment_start,
                 self.lesson_start,
-            ) = AsvzEnroller.__get_enrollment_and_start_time(driver) 
+            ) = AsvzEnroller.__get_enrollment_and_start_time(driver)
             enrolled = AsvzEnroller.__check_enrollment(driver)["success"]
         except NoSuchElementException as e:
             logging.error(NO_SUCH_ELEMENT_ERR_MSG)
+            # Log the current URL and page source for debugging
+            if driver is not None:
+                logging.error(f"Current URL: {driver.current_url}")
+                logging.debug(f"Page source: {driver.page_source[:500]}...")
             raise e
         finally:
             if driver is not None:
@@ -619,23 +624,32 @@ class AsvzEnroller:
                     (
                         By.XPATH,
                         "//button[@class='btn btn-warning btn-block' and @title='SwitchAai Account Login']",
-                     )
+                    )
                 )
             ).click()
 
-
-            organization = driver.find_element(
-                By.XPATH, "//input[@id='userIdPSelection_iddtext']"
+            # Wait for the SwitchAAI page to load
+            organization = WebDriverWait(driver, 30).until(
+                EC.presence_of_element_located((By.XPATH, "//input[@id='userIdPSelection_iddtext']"))
             )
+
+            # Ensure the field is interactable
+            WebDriverWait(driver, 10).until(
+                EC.element_to_be_clickable((By.XPATH, "//input[@id='userIdPSelection_iddtext']"))
+            )
+
             organization.send_keys("{}a".format(Keys.CONTROL))
             organization.send_keys(self.creds[CREDENTIALS_ORG])
             organization.send_keys(Keys.ENTER)
 
+            # Wait for navigation to the organization's login page
+            # The page URL or structure will change, so wait for it
+            time.sleep(3)
+
             # UZH switched to Switch edu-ID login @see https://github.com/fbuetler/asvz-bot/issues/31
-            
             if (
-                self.creds[CREDENTIALS_ORG] == SWITCH_EDUID_ORGANISATION_NAME
-                or self.creds[CREDENTIALS_ORG] == UZH_ORGANISATION_NAME
+                    self.creds[CREDENTIALS_ORG] == SWITCH_EDUID_ORGANISATION_NAME
+                    or self.creds[CREDENTIALS_ORG] == UZH_ORGANISATION_NAME
             ):
                 self.__organisation_login_switch_eduid(driver)
             else:
@@ -708,6 +722,20 @@ class AsvzEnroller:
         ).click()
 
     def __organisation_login_default(self, driver):
+        # Wait for the login form to be present
+        username_field = WebDriverWait(driver, 30).until(
+            EC.presence_of_element_located((By.XPATH, "//input[@id='username']"))
+        )
+
+        # Wait for it to be interactable
+        WebDriverWait(driver, 10).until(
+            EC.element_to_be_clickable((By.XPATH, "//input[@id='username']"))
+        )
+
+        password_field = WebDriverWait(driver, 10).until(
+            EC.presence_of_element_located((By.XPATH, "//input[@id='password']"))
+        )
+
         submitbtn = WebDriverWait(driver, 20).until(
             EC.element_to_be_clickable(
                 (
@@ -717,13 +745,9 @@ class AsvzEnroller:
             )
         )
 
-        driver.find_element(By.XPATH, "//input[@id='username']").send_keys(
-            self.creds[CREDENTIALS_UNAME]
-        )
-        driver.find_element(By.XPATH, "//input[@id='password']").send_keys(
-            self.creds[CREDENTIALS_PW]
-        )
-        
+        username_field.send_keys(self.creds[CREDENTIALS_UNAME])
+        password_field.send_keys(self.creds[CREDENTIALS_PW])
+
         submitbtn.click()
 
     def __wait_for_free_places(self, driver):
