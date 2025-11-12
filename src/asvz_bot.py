@@ -338,48 +338,62 @@ class AsvzEnroller:
 
     @staticmethod
     def wait_until(target_time):
-        login_before_enrollment_seconds = 300
-        wakeup_time = target_time - timedelta(seconds=login_before_enrollment_seconds)
+        """
+        Sleep-resistant wait that handles laptop sleep/hibernation.
+        Constantly recalculates remaining time and wakes up early for final approach.
+        """
+        # Wake up 5 minutes before enrollment to be ready
+        final_wakeup_time = target_time - timedelta(seconds=300)
 
-        def precise_sleep(duration):
-            """Sleep with periodic time checks to compensate for drift"""
-            end_time = datetime.now() + timedelta(seconds=duration)
-            while datetime.now() < end_time:
-                remaining = (end_time - datetime.now()).total_seconds()
-                if remaining > 1:
-                    # Sleep in smaller chunks for long durations
-                    time.sleep(min(30, int(remaining)))
-                else:
-                    time.sleep(remaining)
-                    break
+        # During long waits, check every 5 minutes to handle laptop sleep
+        check_interval_seconds = 300
 
-        current_time = datetime.now()
-        sleep_duration = (wakeup_time - current_time).total_seconds()
+        while True:
+            current_time = datetime.now()
+            remaining_seconds = (final_wakeup_time - current_time).total_seconds()
 
-        if sleep_duration <= 0:
-            return
+            # If we've reached or passed the wakeup time, we're done
+            if remaining_seconds <= 0:
+                logging.info(f"Ready for enrollment at {datetime.now().strftime('%H:%M:%S')}")
+                return
 
-        logging.info(f"Sleeping for {sleep_duration:.1f} seconds until {wakeup_time.strftime('%H:%M:%S')}")
+            # If less than 10 minutes remain, enter "precise mode"
+            if remaining_seconds <= 600:
+                logging.info(f"Entering precise wait mode. {remaining_seconds:.1f} seconds until enrollment window.")
+                # In precise mode, check every 10 seconds to stay accurate
+                while True:
+                    current_time = datetime.now()
+                    remaining_seconds = (final_wakeup_time - current_time).total_seconds()
 
-        if sleep_duration > 3600:  # Long sleep
-            # Break into 30-minute chunks with drift compensation
-            chunks = int(sleep_duration // 1800)
-            remainder = sleep_duration % 1800
+                    if remaining_seconds <= 0:
+                        logging.info(f"Ready for enrollment at {datetime.now().strftime('%H:%M:%S')}")
+                        return
 
-            for i in range(chunks):
-                precise_sleep(1800)
-                logging.info("Recalibrating sleep, chunk {}/{}".format(i + 1, chunks))
-                # Recalculate to account for any drift
-                new_remaining = (wakeup_time - datetime.now()).total_seconds()
-                if new_remaining <= 0:
-                    return
+                    # Sleep for small intervals, but no more than what's remaining
+                    sleep_time = min(10, max(0.1, remaining_seconds))
+                    time.sleep(sleep_time)
 
-            if remainder > 0:
-                precise_sleep(remainder)
-        else:
-            precise_sleep(sleep_duration)
+            # Long wait mode: sleep for check_interval, then recalculate
+            # This handles laptop sleep by constantly checking wall-clock time
+            sleep_time = min(check_interval_seconds, remaining_seconds)
 
-        logging.info(f"Woke up at {datetime.now().strftime('%H:%M:%S')}")
+            hours_remaining = remaining_seconds / 3600
+            if hours_remaining >= 1:
+                logging.info(f"Enrollment in {hours_remaining:.1f} hours. Next check in {sleep_time / 60:.1f} minutes.")
+            else:
+                logging.info(
+                    f"Enrollment in {remaining_seconds / 60:.1f} minutes. Next check in {sleep_time / 60:.1f} minutes.")
+
+            time.sleep(sleep_time)
+
+            # After sleep, immediately recalculate to detect if laptop was asleep
+            new_current_time = datetime.now()
+            actual_elapsed = (new_current_time - current_time).total_seconds()
+
+            if actual_elapsed > sleep_time * 1.5:
+                # Laptop likely went to sleep
+                logging.warning(
+                    f"Detected {actual_elapsed - sleep_time:.0f}s time jump. Laptop may have been sleeping. Recalculating...")
 
     def __init__(self, geckodriver, lesson_url, creds, proxy_url=None):
         self.geckodriver = geckodriver
@@ -401,7 +415,7 @@ class AsvzEnroller:
         try:
             driver = AsvzEnroller.get_driver(self.geckodriver, self.proxy_url)
             driver.get(self.lesson_url)
-            driver.implicitly_wait(15)  # Increased from 8
+            driver.implicitly_wait(15)
             self.__organisation_login(driver)
             (
                 self.enrollment_start,
@@ -410,7 +424,6 @@ class AsvzEnroller:
             enrolled = AsvzEnroller.__check_enrollment(driver)["success"]
         except NoSuchElementException as e:
             logging.error(NO_SUCH_ELEMENT_ERR_MSG)
-            # Log the current URL and page source for debugging
             if driver is not None:
                 logging.error(f"Current URL: {driver.current_url}")
                 logging.debug(f"Page source: {driver.page_source[:500]}...")
@@ -419,11 +432,15 @@ class AsvzEnroller:
             if driver is not None:
                 driver.quit()
 
-        if datetime.today() < self.enrollment_start:
+        # Only wait if enrollment hasn't started yet
+        if datetime.now() < self.enrollment_start:
+            logging.info(f"Enrollment starts at {self.enrollment_start.strftime('%d.%m.%Y %H:%M:%S')}")
             AsvzEnroller.wait_until(self.enrollment_start)
+        else:
+            logging.info("Enrollment window is already open")
 
         # Check if lesson in the past
-        if self.lesson_start < datetime.today(): 
+        if self.lesson_start < datetime.now():
             logging.info("The selected lesson is in the past. Skipping enrollment.")
             return
 
@@ -431,7 +448,7 @@ class AsvzEnroller:
             driver = AsvzEnroller.get_driver(self.geckodriver, self.proxy_url)
             driver.get(self.lesson_url)
             driver.implicitly_wait(3)
-            
+
             if enrolled:
                 logging.info("You are already enrolled. Skipping enrollment.")
                 return
@@ -439,7 +456,7 @@ class AsvzEnroller:
             logging.info("Starting enrollment")
 
             while not enrolled:
-                if self.enrollment_start < datetime.today():
+                if self.enrollment_start < datetime.now():
                     logging.info(
                         "Enrollment is already open. Checking for available places."
                     )
@@ -448,10 +465,9 @@ class AsvzEnroller:
                 logging.info("Lesson has free places")
 
                 self.__organisation_login(driver)
-                
 
                 try:
-                    logging.info("Waiting for enrollment")
+                    logging.info("Waiting for enrollment button to become clickable")
                     WebDriverWait(driver, 5 * 60).until(
                         EC.element_to_be_clickable(
                             (
@@ -471,21 +487,19 @@ class AsvzEnroller:
                 enrolled = True
 
                 time.sleep(5)
-                
+
                 checks = AsvzEnroller.__check_enrollment(driver)
 
-                # failed enrollment
                 if not checks["success"]:
                     logging.error("Failed to get enrollment result!")
                     raise NoSuchElementException
-                
+
                 logging.info("Successfully enrolled. Train hard and have fun!")
-                
-                if checks["enmbr"] > 0: 
+
+                if checks["enmbr"] > 0:
                     logging.info(f"Your enrollment number is {checks['enmbr']}")
                 else:
                     logging.warning("Enrollment might have not been successful. Please check your E-Mail.")
-
 
         except NoSuchElementException as e:
             logging.error(NO_SUCH_ELEMENT_ERR_MSG)
@@ -643,10 +657,8 @@ class AsvzEnroller:
             organization.send_keys(Keys.ENTER)
 
             # Wait for navigation to the organization's login page
-            # The page URL or structure will change, so wait for it
             time.sleep(3)
 
-            # UZH switched to Switch edu-ID login @see https://github.com/fbuetler/asvz-bot/issues/31
             if (
                     self.creds[CREDENTIALS_ORG] == SWITCH_EDUID_ORGANISATION_NAME
                     or self.creds[CREDENTIALS_ORG] == UZH_ORGANISATION_NAME
@@ -667,7 +679,6 @@ class AsvzEnroller:
                     driver.current_url
                 )
             )
-        
 
     def __organisation_login_asvz(self, driver):
         submitbtn = WebDriverWait(driver, 20).until(
