@@ -1,0 +1,9 @@
+services:
+  ph-volley:
+    container_name: asvz-bot
+    image: asvz-bot
+    build:
+      context: .
+    env_file:
+      - env-files/prod.env
+    restart: unless-stopped

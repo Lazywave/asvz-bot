@@ -34,7 +34,6 @@ src/bot-env
 # Config files
 *.env
 *-env
-*.yaml
 *.json
 
 !env-files/example-*.env

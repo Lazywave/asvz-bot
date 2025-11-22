@@ -467,14 +467,9 @@ class AsvzEnroller:
                 self.__organisation_login(driver)
 
                 try:
-                    logging.info("Waiting for enrollment button to become clickable")
+                    logging.info("Waiting for enrollment button")
                     WebDriverWait(driver, 5 * 60).until(
-                        EC.element_to_be_clickable(
-                            (
-                                By.XPATH,
-                                "//button[@id='btnRegister' and (@class='btn-primary btn enrollmentPlacePadding' or @class='btn btn-default' or @class='btn btn-primary')]",
-                            )
-                        )
+                        EC.element_to_be_clickable((By.ID, "btnRegister"))
                     ).click()
 
                 except TimeoutException as e:
@@ -672,11 +667,24 @@ class AsvzEnroller:
         # Wait up to 30 seconds for redirect
         try:
             WebDriverWait(driver, 30).until(lambda d: d.current_url.startswith(LESSON_BASE_URL))
+            
+            # Wait for OAuth callback to finish (URL shouldn't contain /tn/auth)
+            def auth_finished(d):
+                url = d.current_url
+                return "/tn/auth" not in url and "code=" not in url
+
+            WebDriverWait(driver, 30).until(auth_finished)
+            
             logging.info("Valid login credentials")
-        except:
+
+            if driver.current_url != self.lesson_url:
+                logging.info(f"Redirected to {driver.current_url}. Navigating back to lesson page: {self.lesson_url}")
+                driver.get(self.lesson_url)
+                WebDriverWait(driver, 10).until(lambda d: d.current_url == self.lesson_url)
+        except Exception as e:
             logging.warning(
-                "Authentication might have failed. Current URL is '{}'".format(
-                    driver.current_url
+                "Authentication might have failed. Current URL is '{}'. Exception: {}".format(
+                    driver.current_url, e
                 )
             )
 
