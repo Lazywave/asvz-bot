@@ -468,9 +468,23 @@ class AsvzEnroller:
 
                 try:
                     logging.info("Waiting for enrollment button")
+                    # Wait for button to be present
+                    btn = WebDriverWait(driver, 5 * 60).until(
+                        EC.presence_of_element_located((By.ID, "btnRegister"))
+                    )
+                    
+                    # Wait until button is not disabled
+                    logging.info("Waiting for button to be enabled...")
                     WebDriverWait(driver, 5 * 60).until(
-                        EC.element_to_be_clickable((By.ID, "btnRegister"))
-                    ).click()
+                        lambda d: "disabled" not in d.find_element(By.ID, "btnRegister").get_attribute("class")
+                    )
+
+                    logging.info("Button enabled, attempting click...")
+                    # Re-find the element to avoid StaleElementReferenceException
+                    btn = driver.find_element(By.ID, "btnRegister")
+                    driver.execute_script("arguments[0].scrollIntoView(true);", btn)
+                    time.sleep(0.5)
+                    driver.execute_script("arguments[0].click();", btn)
 
                 except TimeoutException as e:
                     logging.info(
