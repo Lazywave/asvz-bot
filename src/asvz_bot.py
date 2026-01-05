@@ -521,46 +521,64 @@ class AsvzEnroller:
             """
 
             try:
-                # Add safe buffer to ensure we are inside the enrollment window
-                target_fire_time = self.enrollment_start + timedelta(milliseconds=60)
+                # --- Reactive Polling Mode ---
+                logging.info(f"Target Time: {self.enrollment_start.strftime('%H:%M:%S.%f')[:-3]}")
                 
-                logging.info(f"Waiting for target time: {target_fire_time.strftime('%H:%M:%S.%f')[:-3]}")
-                while datetime.now() < target_fire_time:
-                    # High precision wait
-                    time_left = (target_fire_time - datetime.now()).total_seconds()
-                    
-                    if time_left > 3:
-                        time.sleep(1)
-                    elif time_left > 0.1:
+                # Wait until T-0.1s to start the reactor
+                waittime = self.enrollment_start - timedelta(milliseconds=100)
+                if datetime.now() < waittime:
+                     logging.info(f"Waiting for reactor start: {waittime.strftime('%H:%M:%S.%f')[:-3]}")
+                     while datetime.now() < waittime:
                         time.sleep(0.01)
-                    else:
-                        time.sleep(0.001)
-                        
-                logging.info("Executing enrollment...")
+
+                logging.info("Engaging Reactor. Polling for button...")
                 
                 clicked = False
                 end_time = datetime.now() + timedelta(minutes=5)
                 
+                # Reactor Loop
                 while datetime.now() < end_time:
+                    # 1. Attempt Strike
                     click_timestamp = driver.execute_script(strike_script)
                     
                     if click_timestamp:
+                        # We clicked!
                         click_time = datetime.fromtimestamp(click_timestamp / 1000.0)
-                        clicked = True
-                        
                         reaction_time = (click_time - self.enrollment_start).total_seconds()
-                        logging.info(f"Clicked register button at {click_time.strftime('%H:%M:%S.%f')[:-3]}")
-                        logging.info(f"Reaction time: {reaction_time:.3f}s")
-                        break
+                        logging.info(f"CLICK! Time: {click_time.strftime('%H:%M:%S.%f')[:-3]} | Reaction: {reaction_time:.3f}s")
+                        
+                        # 2. Verify if it stuck (Reactive Verification)
+                        # Give the UI a moment (50ms) to react (disable button / spinner / navigation)
+                        time.sleep(0.05)
+                        
+                        # Check button state again
+                        # If the button is STILL enabled, it means our click was rejected or ignored.
+                        # We must RETRY immediately.
+                        btn_state = driver.execute_script("""
+                            var btn = document.getElementById('btnRegister');
+                            if (!btn) return 'gone';
+                            if (btn.disabled) return 'disabled';
+                            return 'active';
+                        """)
+                        
+                        if btn_state == 'active':
+                            logging.warning("Click ignored (Button still active). RETRYING immediately!")
+                            time.sleep(0.05) # Small backoff to avoid spamming 400s
+                            continue
+                        else:
+                            logging.info(f"Success? Button state is now: {btn_state}")
+                            clicked = True
+                            break
                     
-                    time.sleep(0.01)
+                    # If button not ready, sleep small and loop
+                    time.sleep(0.005)
 
                 if not clicked:
                         logging.error("Timed out waiting for register button.")
                         raise TimeoutException("Button never appeared")
 
                 logging.info("Submitted enrollment request. Verifying result...")
-                time.sleep(2)
+                time.sleep(1.5)
                 
                 checks = AsvzEnroller.__check_enrollment(driver)
                 
