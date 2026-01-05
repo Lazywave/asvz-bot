@@ -12,9 +12,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Optional
 
-import requests
-from requests import Response
-from requests.adapters import HTTPAdapter
+
 from selenium import webdriver
 from selenium.common.exceptions import NoSuchElementException, TimeoutException
 from selenium.webdriver.firefox.options import Options
@@ -24,8 +22,7 @@ from selenium.webdriver.common.keys import Keys
 from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver.support.ui import WebDriverWait
 from webdriver_manager.firefox import GeckoDriverManager
-from webdriver_manager.core.download_manager import WDMDownloadManager
-from webdriver_manager.core.http import HttpClient
+
 
 
 TIMEFORMAT = "%H:%M"
@@ -93,6 +90,10 @@ FACILITIES = {
     "Toni-Areal": 45568,
     "Wädenswil Kraft-/Cardio-Center": 45613,
     "Winterthur Kanti Büelrain": 198525,
+    "Relax CAB": 45592,
+    "Relax Hönggerberg": 59727,
+    "Relax Uniturm": 45595,
+    "Riesbach": 45570,
     "Bad City": 45604,
     "Bad Oerlikon": 45590,
     "Bad Bungertwies": 45602,
@@ -138,38 +139,16 @@ class EnvVariables:
 ISSUES_URL = "https://github.com/fbuetler/asvz-bot/issues"
 NO_SUCH_ELEMENT_ERR_MSG = f"Element on website not found! This may happen when the website was updated recently. Please report this incident to: {ISSUES_URL}"
 
+
 LESSON_ENROLLMENT_NUMBER_REGEX = re.compile(r".*Platz\-Nr\.\s(\d+).*")
+
+SWITCH_EDU_ID_USERNAME_XPATH = "//input[@id='username']"
+SWITCH_EDU_ID_PASSWORD_XPATH = "//input[@id='password']"
 
 
 class AsvzBotException(Exception):
     pass
 
-
-class CustomHttpClient(HttpClient):
-    def __init__(self, proxy) -> None:
-        super().__init__()
-        self.proxy = proxy
-
-    def get(self, url, params=None, **kwargs) -> Response:
-        """
-        Add you own logic here like session or proxy etc.
-        """
-        logging.info("The call will be done with custom HTTP client")
-
-        if self.proxy:
-            # If a proxy is provided, use it
-            session = requests.Session()
-            session.mount("http://", HTTPAdapter(max_retries=3))
-            session.mount("https://", HTTPAdapter(max_retries=3))
-            session.proxies = {"http": self.proxy, "https": self.proxy}
-            response = session.get(
-                url, params=params, **kwargs
-            )  # Use params as a keyword argument
-        else:
-            # If no proxy is provided, make a regular request
-            response = requests.get(url, params=params, **kwargs)
-
-        return response
 
 
 class CredentialsManager:
@@ -313,7 +292,7 @@ class AsvzEnroller:
                 )
                 exit(2)
 
-        except NoSuchElementException as e:
+        except NoSuchElementException:
             logging.error(
                 "Lesson not found! Make sure the lesson is visible on the above URL and the name of the trainer matches."
             )
@@ -358,8 +337,8 @@ class AsvzEnroller:
         # Wake up 5 minutes before enrollment to be ready
         final_wakeup_time = target_time - timedelta(seconds=300)
 
-        # During long waits, check every 5 minutes to handle laptop sleep
-        check_interval_seconds = 300
+        # During long waits, check every 30 minutes to handle laptop sleep
+        check_interval_seconds = 1800
 
         while True:
             current_time = datetime.now()
@@ -439,6 +418,7 @@ class AsvzEnroller:
                 self.lesson_start,
             ) = AsvzEnroller.__get_enrollment_and_start_time(driver)
             
+            # Phase 2: Enrollment Check
             enrolled_check = AsvzEnroller.__check_enrollment(driver)
             if enrolled_check["success"]:
                 logging.info("You are already enrolled. Skipping enrollment.")
@@ -630,7 +610,7 @@ class AsvzEnroller:
                 if "Platz" in text:
                     enrollment_number = LESSON_ENROLLMENT_NUMBER_REGEX.match(text).group(1)
             
-        except NoSuchElementException as e:
+        except NoSuchElementException:
             success=False
 
         return { "success": success, "enmbr": int(enrollment_number) }
@@ -644,7 +624,7 @@ class AsvzEnroller:
                 pass
             else:
                 logging.error("Lesson not found! Please check your lesson details")
-                raise Exception("Lesson not found")
+                raise AsvzBotException("Lesson not found")
 
             enrollment_start = AsvzEnroller.__get_enrollment_time(driver)
             lesson_start = AsvzEnroller.__get_lesson_time(driver)
@@ -660,7 +640,7 @@ class AsvzEnroller:
             enrollment_interval_raw = driver.find_element(
                 By.XPATH, "//dl[contains(., 'Einschreibezeitraum')]/dd"
             )
-        except NoSuchElementException as e:
+        except NoSuchElementException:
             # If no section called "Einschreibezeitraum" is found, look for "dl" with "Anmeldezeitraum"
             enrollment_interval_raw = driver.find_element(
                 By.XPATH, "//dl[contains(., 'Anmeldezeitraum')]/dd"
@@ -818,7 +798,7 @@ class AsvzEnroller:
         submitbtn.click()
 
     def __organisation_login_switch_eduid(self, driver):
-        driver.find_element(By.XPATH, "//input[@id='username']").send_keys(
+        driver.find_element(By.XPATH, SWITCH_EDU_ID_USERNAME_XPATH).send_keys(
             self.creds[CREDENTIALS_UNAME]
         )
 
@@ -832,7 +812,7 @@ class AsvzEnroller:
         ).click()
 
         try:
-            driver.find_element(By.XPATH, "//input[@id='password']").send_keys(
+            driver.find_element(By.XPATH, SWITCH_EDU_ID_PASSWORD_XPATH).send_keys(
                 self.creds[CREDENTIALS_PW]
             )
         except NoSuchElementException:
@@ -853,16 +833,16 @@ class AsvzEnroller:
     def __organisation_login_default(self, driver):
         # Wait for the login form to be present
         username_field = WebDriverWait(driver, 30).until(
-            EC.presence_of_element_located((By.XPATH, "//input[@id='username']"))
+            EC.presence_of_element_located((By.XPATH, SWITCH_EDU_ID_USERNAME_XPATH))
         )
 
         # Wait for it to be interactable
         WebDriverWait(driver, 10).until(
-            EC.element_to_be_clickable((By.XPATH, "//input[@id='username']"))
+            EC.element_to_be_clickable((By.XPATH, SWITCH_EDU_ID_USERNAME_XPATH))
         )
 
         password_field = WebDriverWait(driver, 10).until(
-            EC.presence_of_element_located((By.XPATH, "//input[@id='password']"))
+            EC.presence_of_element_located((By.XPATH, SWITCH_EDU_ID_PASSWORD_XPATH))
         )
 
         submitbtn = WebDriverWait(driver, 20).until(
@@ -926,9 +906,7 @@ def get_geckodriver_path(proxy_url=None):
 
         # Your existing WebDriver Manager code as fallback
         if proxy_url is not None:
-            logging.info(f"Using proxy: {proxy_url}")
-            http_client = CustomHttpClient(proxy=proxy_url)
-            download_manager = WDMDownloadManager(http_client)
+             logging.info(f"Using proxy: {proxy_url}")
 
         webdriver_manager = None
         try:

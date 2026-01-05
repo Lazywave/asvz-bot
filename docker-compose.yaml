@@ -1,9 +1,16 @@
 services:
   ph-volley:
-    container_name: asvz-bot
     image: asvz-bot
     build:
       context: .
     env_file:
-      - env-files/prod.env
+      - env-files/ph-volley.env
+    restart: unless-stopped
+
+  friday-burner-games:
+    image: asvz-bot
+    build:
+      context: .
+    env_file:
+      - env-files/friday-burner-games.env
     restart: unless-stopped
