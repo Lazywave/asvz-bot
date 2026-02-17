@@ -107,6 +107,11 @@ logging.basicConfig(
     datefmt="%Y-%m-%d %H:%M:%S",
 )
 
+def str_to_bool(val: Optional[str]) -> Optional[bool]:
+    if val is None or val == "":
+        return None
+    return val.lower() == "true"
+
 class EnvVariables:
     """
     Reads asvz-bot specific environment variables.
@@ -114,25 +119,25 @@ class EnvVariables:
     """
 
     # Enrollment type, e.g. training, lesson, event
-    enrollment_type: Optional[str] = os.environ.get("ASVZ_ENROLLMENT_TYPE")
+    enrollment_type: Optional[str] = os.environ.get("ASVZ_ENROLLMENT_TYPE") or None
 
     # Credential values
-    cred_organization: Optional[str] = os.environ.get("ASVZ_ORGANIZATION")
-    cred_username: Optional[str] = os.environ.get("ASVZ_USERNAME")
-    cred_password: Optional[str] = os.environ.get("ASVZ_PASSWORD")
-    save_credentials: Optional[str] = os.environ.get("ASVZ_SAVE_CREDENTIALS")
-    recurring_event: Optional[str] = os.environ.get("ASVZ_RECURRING_EVENT")
+    cred_organization: Optional[str] = os.environ.get("ASVZ_ORGANIZATION") or None
+    cred_username: Optional[str] = os.environ.get("ASVZ_USERNAME") or None
+    cred_password: Optional[str] = os.environ.get("ASVZ_PASSWORD") or None
+    save_credentials: Optional[bool] = str_to_bool(os.environ.get("ASVZ_SAVE_CREDENTIALS"))
+    recurring_event: Optional[bool] = str_to_bool(os.environ.get("ASVZ_RECURRING_EVENT"))
 
     # Lesson values
-    lesson_id: Optional[str] = os.environ.get("ASVZ_LESSON_ID")
+    lesson_id: Optional[str] = os.environ.get("ASVZ_LESSON_ID") or None
 
     # Training values
-    week_day: Optional[str] = os.environ.get("ASVZ_WEEKDAY")
-    start_time: Optional[str] = os.environ.get("ASVZ_START_TIME")
-    facility: Optional[str] = os.environ.get("ASVZ_FACILITY")
-    level: Optional[str] = os.environ.get("ASVZ_LEVEL")
-    sport_id: Optional[str] = os.environ.get("ASVZ_SPORT_ID")
-    trainer: Optional[str] = os.environ.get("ASVZ_TRAINER")
+    week_day: Optional[str] = os.environ.get("ASVZ_WEEKDAY") or None
+    start_time: Optional[str] = os.environ.get("ASVZ_START_TIME") or None
+    facility: Optional[str] = os.environ.get("ASVZ_FACILITY") or None
+    level: Optional[str] = os.environ.get("ASVZ_LEVEL") or None
+    sport_id: Optional[str] = os.environ.get("ASVZ_SPORT_ID") or None
+    trainer: Optional[str] = os.environ.get("ASVZ_TRAINER") or None
 
 
 
@@ -1033,36 +1038,31 @@ def main():
     )
 
     parser.set_defaults(
-        organisation=EnvVariables.cred_organization
-        if EnvVariables.cred_organization != ""
-        else None,
-        username=EnvVariables.cred_username
-        if EnvVariables.cred_username != ""
-        else None,
-        password=EnvVariables.cred_password
-        if EnvVariables.cred_password != ""
-        else None,
+        organisation=EnvVariables.cred_organization,
+        username=EnvVariables.cred_username,
+        password=EnvVariables.cred_password,
         save_credentials=EnvVariables.save_credentials
         if EnvVariables.save_credentials is not None
         else True,
         recurring=EnvVariables.recurring_event
         if EnvVariables.recurring_event is not None
         else False,
-        type=EnvVariables.enrollment_type
-        if EnvVariables.enrollment_type != ""
-        else None,
-        lesson_id=EnvVariables.lesson_id if EnvVariables.lesson_id != "" else None,
-        weekday=EnvVariables.week_day if EnvVariables.week_day != "" else None,
+        type=EnvVariables.enrollment_type,
+        lesson_id=EnvVariables.lesson_id,
+        weekday=EnvVariables.week_day,
         start_time=parse_and_validate_start_time(EnvVariables.start_time)
         if EnvVariables.start_time is not None
         else None,
-        trainer=EnvVariables.trainer if EnvVariables.trainer != "" else None,
-        facility=EnvVariables.facility if EnvVariables.sport_id != "" else None,
-        level=EnvVariables.level if EnvVariables.level != "" else None,
-        sport_id=EnvVariables.sport_id if EnvVariables.sport_id != "" else None,
+        trainer=EnvVariables.trainer,
+        facility=EnvVariables.facility,
+        level=EnvVariables.level,
+        sport_id=EnvVariables.sport_id,
     )
     
     args = parser.parse_args()
+
+    logging.info(f"Enrollment type: {args.type}")
+    logging.info(f"Recurring mode: {args.recurring}")
 
     logging.debug("Start browser")
 

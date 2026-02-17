@@ -1,5 +1,6 @@
 services:
   ph-volley:
+    container_name: ph-volley
     image: asvz-bot
     build:
       context: .
@@ -8,9 +9,19 @@ services:
     restart: unless-stopped
 
   friday-burner-games:
+    container_name: friday-burner-games
     image: asvz-bot
     build:
       context: .
     env_file:
       - env-files/friday-burner-games.env
     restart: unless-stopped
+
+  single-lesson:
+    container_name: single-lesson
+    image: asvz-bot
+    build:
+      context: .
+    env_file:
+      - env-files/single-lesson.env
+    restart: "no"
