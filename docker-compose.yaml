@@ -17,11 +17,20 @@ services:
       - env-files/friday-burner-games.env
     restart: unless-stopped
 
-  single-lesson:
-    container_name: single-lesson
+  thursday-volley:
+    container_name: thursday-volley
     image: asvz-bot
     build:
       context: .
     env_file:
-      - env-files/single-lesson.env
-    restart: "no"
+      - env-files/thursday-volley.env
+    restart: unless-stopped
+
+  # single-lesson:
+  #   container_name: single-lesson
+  #   image: asvz-bot
+  #   build:
+  #     context: .
+  #   env_file:
+  #     - env-files/single-lesson.env
+  #   restart: "no"
