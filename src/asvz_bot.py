@@ -139,6 +139,9 @@ class EnvVariables:
     sport_id: Optional[str] = os.environ.get("ASVZ_SPORT_ID") or None
     trainer: Optional[str] = os.environ.get("ASVZ_TRAINER") or None
 
+    # Retry settings
+    retry_full: Optional[bool] = str_to_bool(os.environ.get("ASVZ_RETRY_FULL"))
+
 
 
 ISSUES_URL = "https://github.com/fbuetler/asvz-bot/issues"
@@ -234,6 +237,7 @@ class AsvzEnroller:
         proxy_url,
         creds,
         headless=True,
+        retry_full=False,
     ):
         today = datetime.today()
         weekday_int = time.strptime(WEEKDAYS[weekday], "%A").tm_wday
@@ -306,7 +310,7 @@ class AsvzEnroller:
             if driver is not None:
                 driver.quit()
 
-        return cls(geckodriver_path, lesson_url, creds, proxy_url, headless)
+        return cls(geckodriver_path, lesson_url, creds, proxy_url, headless, retry_full)
 
     @staticmethod
     def get_driver(geckodriver_path=None, proxy_url=None, headless=True):
@@ -392,12 +396,13 @@ class AsvzEnroller:
                 logging.warning(
                     f"Detected {actual_elapsed - sleep_time:.0f}s time jump. Laptop may have been sleeping. Recalculating...")
 
-    def __init__(self, geckodriver, lesson_url, creds, proxy_url=None, headless=True):
+    def __init__(self, geckodriver, lesson_url, creds, proxy_url=None, headless=True, retry_full=False):
         self.geckodriver = geckodriver
         self.lesson_url = lesson_url
         self.creds = creds
         self.proxy_url = proxy_url
         self.headless = headless
+        self.retry_full = retry_full
 
         logging.info(
             "Summary:\n\tOrganisation: {}\n\tUsername: {}\n\tPassword: {}\n\tLesson: {}".format(
@@ -490,9 +495,12 @@ class AsvzEnroller:
             
             # If we missed the window significantly, check for free places first
             if datetime.now() > self.enrollment_start + timedelta(minutes=1):
-                 logging.info("We are late. Checking for free places...")
-                 self.__wait_for_free_places(driver)
-                 self.__organisation_login(driver)
+                if not self.retry_full:
+                    logging.info("We are late. Checking for free places...")
+                    self.__wait_for_free_places(driver)
+                    self.__organisation_login(driver)
+                else:
+                    logging.info("We are late. Bypassing slow polling for Aggressive Hunt mode.")
 
             # Atomic Strike script: Checks if button exists and is enabled, then clicks it.
             # Returns the millisecond time if clicked, or null if not.
@@ -519,7 +527,9 @@ class AsvzEnroller:
                 logging.info("Engaging Reactor. Polling for button...")
                 
                 clicked = False
-                end_time = datetime.now() + timedelta(minutes=5)
+                # If we are already late and hunting, don't spam the 5ms loop for 5 mins
+                timeout_seconds = 15 if (self.retry_full and datetime.now() > self.enrollment_start + timedelta(seconds=30)) else 300
+                end_time = datetime.now() + timedelta(seconds=timeout_seconds)
                 
                 # Reactor Loop
                 while datetime.now() < end_time:
@@ -584,7 +594,15 @@ class AsvzEnroller:
                     logging.warning("Enrollment might have not been successful. Please check your E-Mail.")
 
             except TimeoutException:
-                 logging.info("Place was taken or button didn't appear.")
+                if self.retry_full:
+                    logging.info("Initial rush missed. Entering 'Wait for Slot' mode...")
+                    if self.__wait_for_slot_advanced(driver):
+                        # Spot found, retry enrollment one more time
+                        logging.info("Retrying enrollment after spot found...")
+                        # Run the strike loop again briefly
+                        self.__run_strike_loop(driver)
+                else:
+                    logging.info("Place was taken or button didn't appear. Use ASVZ_RETRY_FULL=true to keep trying.")
                  
         except NoSuchElementException:
             logging.error(NO_SUCH_ELEMENT_ERR_MSG)
@@ -880,7 +898,7 @@ class AsvzEnroller:
                     "Stopping enrollment because lesson has started."
                 )
 
-            retry_interval_sec = 1 * 30
+            retry_interval_sec = 60 if self.retry_full else 30
             logging.info(
                 "Lesson is booked out. Rechecking in {} secs..".format(
                     retry_interval_sec
@@ -888,6 +906,69 @@ class AsvzEnroller:
             )
             time.sleep(retry_interval_sec)
             driver.refresh()
+
+    def __wait_for_slot_advanced(self, driver):
+        """
+        High-frequency hunting strategy.
+        Uses 200ms JS polling (sub-human reaction time) while staying light on CPU.
+        """
+        logging.info("Hunting for slots. Polling at 200ms (Aggressive mode)...")
+        last_refresh = datetime.now()
+        
+        # Minimized JS strike script for maximum speed
+        hunt_script = """
+            var b = document.getElementById('btnRegister');
+            if (b && !b.disabled && b.offsetParent !== null) {
+                b.click(); 
+                return true;
+            }
+            return false;
+        """
+        
+        while datetime.now() < self.lesson_start:
+            # Atomic Strike: Check and Click in one go inside the browser
+            if driver.execute_script(hunt_script):
+                logging.info("!!! SPOT DETECTED AND CLICKED !!! Check enrollment status...")
+                return True
+                
+            # Periodic session refresh (every 3 minutes)
+            if (datetime.now() - last_refresh).total_seconds() > 180:
+                logging.debug("Refreshing session keep-alive...")
+                driver.refresh()
+                try:
+                    self.__organisation_login(driver)
+                except Exception:
+                    pass
+                last_refresh = datetime.now()
+            
+            # 200ms is 5 checks per second. Sub-human reaction time (typical human is 250ms+).
+            # This is still very light on CPU as it's just a variable check in JS.
+            time.sleep(0.2)
+            
+        logging.info("Lesson has started. Ending hunt.")
+        return False
+
+    def __run_strike_loop(self, driver):
+        """Re-runs the atomic strike logic briefly after a spot is detected."""
+        strike_script = """
+        var btn = document.getElementById('btnRegister');
+        if (btn && !btn.disabled && btn.offsetParent !== null) {
+            btn.click();
+            return new Date().getTime();
+        }
+        return null;
+        """
+        end_time = datetime.now() + timedelta(seconds=10)
+        while datetime.now() < end_time:
+            if driver.execute_script(strike_script):
+                logging.info("Click submitted!")
+                time.sleep(2)
+                checks = AsvzEnroller.__check_enrollment(driver)
+                if checks["success"]:
+                    logging.info(f"Success! Enrolled with number {checks['enmbr']}")
+                    return True
+            time.sleep(0.5)
+        return False
 
 
 def parse_and_validate_start_time(start_time) -> datetime:
@@ -970,6 +1051,13 @@ def main():
         default=False,
         action="store_true",
         help="Wait for next enrollment after enrolling instead of stopping",
+    )
+
+    parser.add_argument(
+        "--retry-full",
+        default=False,
+        action="store_true",
+        help="If the lesson is full, keep checking until a spot opens up",
     )
 
     subparsers = parser.add_subparsers(
@@ -1057,6 +1145,9 @@ def main():
         facility=EnvVariables.facility,
         level=EnvVariables.level,
         sport_id=EnvVariables.sport_id,
+        retry_full=EnvVariables.retry_full
+        if EnvVariables.retry_full is not None
+        else False,
     )
     
     args = parser.parse_args()
@@ -1080,10 +1171,10 @@ def main():
     enroller = None
     if args.type == "lesson":
         lesson_url = "{}/tn/lessons/{}".format(LESSON_BASE_URL, args.lesson_id)
-        enroller = AsvzEnroller(geckodriver_path, lesson_url, creds, args.proxy, args.headless)
+        enroller = AsvzEnroller(geckodriver_path, lesson_url, creds, args.proxy, args.headless, args.retry_full)
     elif args.type == "event":
         lesson_url = "{}/tn/events/{}".format(LESSON_BASE_URL, args.event_id)
-        enroller = AsvzEnroller(geckodriver_path, lesson_url, creds, args.proxy, args.headless)
+        enroller = AsvzEnroller(geckodriver_path, lesson_url, creds, args.proxy, args.headless, args.retry_full)
     elif args.type == "training":
         enroller = AsvzEnroller.from_lesson_attributes(
             geckodriver_path,
@@ -1096,6 +1187,7 @@ def main():
             args.proxy,
             creds,
             args.headless,
+            args.retry_full,
         )
     else:
         raise AsvzBotException("Unknown enrollment type: '{}".format(args.type))
