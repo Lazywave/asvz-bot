@@ -662,7 +662,9 @@ class AsvzEnroller:
                 if "Eingeschrieben" in text:
                     success = True
                 if "Platz" in text:
-                    enrollment_number = LESSON_ENROLLMENT_NUMBER_REGEX.match(text).group(1)
+                    match = LESSON_ENROLLMENT_NUMBER_REGEX.match(text)
+                    if match:
+                        enrollment_number = match.group(1)
             
         except NoSuchElementException:
             success=False
