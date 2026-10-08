@@ -153,6 +153,24 @@ LESSON_ENROLLMENT_NUMBER_REGEX = re.compile(r".*Platz\-Nr\.\s(\d+).*")
 SWITCH_EDU_ID_USERNAME_XPATH = "//input[@id='username']"
 SWITCH_EDU_ID_PASSWORD_XPATH = "//input[@id='password']"
 
+# The SWITCH edu-ID login form uses id="username"/"password". The ETH login
+# form (access.ethz.ch) moved to Siemens DXA fields in 2026, whose ids are
+# "com.siemens.dxa.applications.web.authn.challenging.username" resp.
+# "...challenging.response". Match both variants.
+DEFAULT_USERNAME_XPATH = (
+    "//input[@id='username' or contains(@id, 'challenging.username')]"
+)
+DEFAULT_PASSWORD_XPATH = (
+    "//input[@id='password' or contains(@id, 'challenging.response')]"
+)
+
+# The ASVZ login portal (id.asvz.ch) introduced in 2026 hides the actual login
+# option behind a collapsible "Switch_AAI/ASVZ-ID" section.
+ASVZ_LOGIN_PORTAL_SECTION_XPATH = (
+    "//button[contains(., 'Switch_AAI') or contains(., 'ASVZ-ID')]"
+)
+ASVZ_LOGIN_PORTAL_OPTION_XPATH = "//button[normalize-space(.)='Switch_AAI/ASVZ-ID']"
+
 
 class AsvzBotException(Exception):
     pass
@@ -238,6 +256,7 @@ class AsvzEnroller:
         creds,
         headless=True,
         retry_full=False,
+        dry_run=False,
     ):
         today = datetime.today()
         weekday_int = time.strptime(WEEKDAYS[weekday], "%A").tm_wday
@@ -310,7 +329,7 @@ class AsvzEnroller:
             if driver is not None:
                 driver.quit()
 
-        return cls(geckodriver_path, lesson_url, creds, proxy_url, headless, retry_full)
+        return cls(geckodriver_path, lesson_url, creds, proxy_url, headless, retry_full, dry_run)
 
     @staticmethod
     def get_driver(geckodriver_path=None, proxy_url=None, headless=True):
@@ -396,13 +415,14 @@ class AsvzEnroller:
                 logging.warning(
                     f"Detected {actual_elapsed - sleep_time:.0f}s time jump. Laptop may have been sleeping. Recalculating...")
 
-    def __init__(self, geckodriver, lesson_url, creds, proxy_url=None, headless=True, retry_full=False):
+    def __init__(self, geckodriver, lesson_url, creds, proxy_url=None, headless=True, retry_full=False, dry_run=False):
         self.geckodriver = geckodriver
         self.lesson_url = lesson_url
         self.creds = creds
         self.proxy_url = proxy_url
         self.headless = headless
         self.retry_full = retry_full
+        self.dry_run = dry_run
 
         logging.info(
             "Summary:\n\tOrganisation: {}\n\tUsername: {}\n\tPassword: {}\n\tLesson: {}".format(
@@ -439,6 +459,12 @@ class AsvzEnroller:
                 return
             
             logging.info(f"Enrollment starts at {self.enrollment_start.strftime('%d.%m.%Y %H:%M:%S')}")
+
+            # Dry run: credentials and the lesson page have been validated.
+            # Stop here so that no enrollment is actually submitted.
+            if self.dry_run:
+                logging.info("DRY RUN: login and lesson lookup succeeded. Skipping enrollment.")
+                return
 
             # Phase 2: The Wait (Sleep vs Pre-Warm)
             # If enrollment is far away (> 5 mins), close browser to save resources and sleep.
@@ -738,6 +764,11 @@ class AsvzEnroller:
             return
 
         logging.info("Login to '{}'".format(self.creds[CREDENTIALS_ORG]))
+
+        # Since 2026 clicking the login button redirects to the ASVZ login
+        # portal (id.asvz.ch) before reaching the actual login form.
+        self.__pass_asvz_login_portal(driver)
+
         if self.creds[CREDENTIALS_ORG] == ASVZ_ORGANISATION_NAME:
             self.__organisation_login_asvz(driver)
         else:
@@ -777,6 +808,11 @@ class AsvzEnroller:
 
         logging.info("Submitted login credentials")
 
+        # Some identity providers (e.g. ETH) show an attribute-release consent
+        # page ("Datenweitergabe bestätigen") that has to be accepted before the
+        # login can complete.
+        self.__accept_attribute_release(driver)
+
         # Wait up to 30 seconds for redirect
         try:
             WebDriverWait(driver, 30).until(lambda d: d.current_url.startswith(LESSON_BASE_URL))
@@ -800,6 +836,37 @@ class AsvzEnroller:
                     driver.current_url, e
                 )
             )
+
+    def __pass_asvz_login_portal(self, driver):
+        """
+        Since 2026 the ASVZ login button redirects to the ASVZ login portal
+        (id.asvz.ch). There, the "Switch_AAI/ASVZ-ID" section must be expanded
+        before the actual login option becomes clickable. This helper performs
+        those steps if the portal is present, otherwise it is a no-op (legacy
+        flow).
+        """
+        try:
+            WebDriverWait(driver, 15).until(
+                EC.presence_of_element_located((By.XPATH, ASVZ_LOGIN_PORTAL_SECTION_XPATH))
+            )
+        except TimeoutException:
+            logging.debug("ASVZ login portal not detected; assuming legacy login page")
+            return
+
+        # Expand the collapsible section if the login option is not visible yet.
+        if not driver.find_elements(By.XPATH, ASVZ_LOGIN_PORTAL_OPTION_XPATH):
+            try:
+                driver.find_element(By.XPATH, ASVZ_LOGIN_PORTAL_SECTION_XPATH).click()
+            except Exception:
+                logging.debug("Could not expand the Switch_AAI/ASVZ-ID section")
+
+        try:
+            WebDriverWait(driver, 10).until(
+                EC.element_to_be_clickable((By.XPATH, ASVZ_LOGIN_PORTAL_OPTION_XPATH))
+            ).click()
+            logging.debug("Selected 'Switch_AAI/ASVZ-ID' on the ASVZ login portal")
+        except TimeoutException:
+            logging.debug("Switch_AAI/ASVZ-ID option not found on the login portal")
 
     def __organisation_login_asvz(self, driver):
         submitbtn = WebDriverWait(driver, 20).until(
@@ -854,18 +921,19 @@ class AsvzEnroller:
         ).click()
 
     def __organisation_login_default(self, driver):
-        # Wait for the login form to be present
+        # Wait for the login form to be present. Supports both the SWITCH edu-ID
+        # form (#username/#password) and the ETH Siemens DXA form.
         username_field = WebDriverWait(driver, 30).until(
-            EC.presence_of_element_located((By.XPATH, SWITCH_EDU_ID_USERNAME_XPATH))
+            EC.presence_of_element_located((By.XPATH, DEFAULT_USERNAME_XPATH))
         )
 
         # Wait for it to be interactable
         WebDriverWait(driver, 10).until(
-            EC.element_to_be_clickable((By.XPATH, SWITCH_EDU_ID_USERNAME_XPATH))
+            EC.element_to_be_clickable((By.XPATH, DEFAULT_USERNAME_XPATH))
         )
 
         password_field = WebDriverWait(driver, 10).until(
-            EC.presence_of_element_located((By.XPATH, SWITCH_EDU_ID_PASSWORD_XPATH))
+            EC.presence_of_element_located((By.XPATH, DEFAULT_PASSWORD_XPATH))
         )
 
         submitbtn = WebDriverWait(driver, 20).until(
@@ -881,6 +949,50 @@ class AsvzEnroller:
         password_field.send_keys(self.creds[CREDENTIALS_PW])
 
         submitbtn.click()
+
+    def __accept_attribute_release(self, driver):
+        """Accept the identity provider's attribute-release consent page.
+
+        ETH (and possibly other providers) interpose a "Datenweitergabe
+        bestätigen" page after authentication that must be accepted before the
+        login redirects back to ASVZ. This is a no-op if no such page appears.
+        """
+        consent = (
+            By.XPATH,
+            "//form[@id='formPermit']//button[@type='submit'] | "
+            "//button[normalize-space(.)='Zustimmen']",
+        )
+
+        def consent_button_ready(d):
+            # Login already completed, nothing to confirm.
+            if d.current_url.startswith(LESSON_BASE_URL):
+                return True
+            return EC.element_to_be_clickable(consent)(d)
+
+        try:
+            ready = WebDriverWait(driver, 15).until(consent_button_ready)
+        except TimeoutException:
+            logging.debug("No attribute-release consent page detected")
+            return
+
+        if ready is True:
+            return
+
+        # The click occasionally does not register while the page is still
+        # settling, so verify the consent page actually went away and retry.
+        for attempt in range(3):
+            ready.click()
+            logging.info("Accepted attribute release (Datenweitergabe)")
+            time.sleep(1.5)
+            if not driver.find_elements(*consent):
+                return
+            logging.debug("Consent page still present, retrying")
+            try:
+                ready = WebDriverWait(driver, 5).until(consent_button_ready)
+            except TimeoutException:
+                return
+            if ready is True:
+                return
 
     def __wait_for_free_places(self, driver):
         while True:
@@ -1060,6 +1172,13 @@ def main():
         help="If the lesson is full, keep checking until a spot opens up",
     )
 
+    parser.add_argument(
+        "--dry-run",
+        default=False,
+        action="store_true",
+        help="Log in and validate the lesson/enrollment page without submitting an enrollment",
+    )
+
     subparsers = parser.add_subparsers(
         dest="type", title="Enrollment type", help="Select the enrollment type"
     )
@@ -1171,10 +1290,10 @@ def main():
     enroller = None
     if args.type == "lesson":
         lesson_url = "{}/tn/lessons/{}".format(LESSON_BASE_URL, args.lesson_id)
-        enroller = AsvzEnroller(geckodriver_path, lesson_url, creds, args.proxy, args.headless, args.retry_full)
+        enroller = AsvzEnroller(geckodriver_path, lesson_url, creds, args.proxy, args.headless, args.retry_full, args.dry_run)
     elif args.type == "event":
         lesson_url = "{}/tn/events/{}".format(LESSON_BASE_URL, args.event_id)
-        enroller = AsvzEnroller(geckodriver_path, lesson_url, creds, args.proxy, args.headless, args.retry_full)
+        enroller = AsvzEnroller(geckodriver_path, lesson_url, creds, args.proxy, args.headless, args.retry_full, args.dry_run)
     elif args.type == "training":
         enroller = AsvzEnroller.from_lesson_attributes(
             geckodriver_path,
@@ -1188,6 +1307,7 @@ def main():
             creds,
             args.headless,
             args.retry_full,
+            args.dry_run,
         )
     else:
         raise AsvzBotException("Unknown enrollment type: '{}".format(args.type))
