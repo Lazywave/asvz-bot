@@ -519,14 +519,15 @@ class AsvzEnroller:
             
             logging.info("Starting enrollment sequence (Atomic JS mode)")
             
-            # If we missed the window significantly, check for free places first
-            if datetime.now() > self.enrollment_start + timedelta(minutes=1):
-                if not self.retry_full:
-                    logging.info("We are late. Checking for free places...")
-                    self.__wait_for_free_places(driver)
-                    self.__organisation_login(driver)
-                else:
-                    logging.info("We are late. Bypassing slow polling for Aggressive Hunt mode.")
+            # Strike as early as possible. The reactor below polls for the
+            # register button itself, so no slow pre-checks (free-spot polling
+            # or re-login) are done here: they previously delayed the click by
+            # minutes whenever the clock had drifted, missing the window.
+            if datetime.now() > self.enrollment_start:
+                late_by = (datetime.now() - self.enrollment_start).total_seconds()
+                logging.info(
+                    f"Enrollment window already open (late by {late_by:.0f}s); striking immediately."
+                )
 
             # Atomic Strike script: Checks if button exists and is enabled, then clicks it.
             # Returns the millisecond time if clicked, or null if not.
@@ -628,7 +629,11 @@ class AsvzEnroller:
                         # Run the strike loop again briefly
                         self.__run_strike_loop(driver)
                 else:
-                    logging.info("Place was taken or button didn't appear. Use ASVZ_RETRY_FULL=true to keep trying.")
+                    logging.info("Place was taken or button didn't appear; waiting for a free spot...")
+                    if self.__wait_for_free_places(driver):
+                        logging.info("Free spot appeared, retrying enrollment...")
+                        self.__organisation_login(driver)
+                        self.__run_strike_loop(driver)
                  
         except NoSuchElementException:
             logging.error(NO_SUCH_ELEMENT_ERR_MSG)
@@ -994,7 +999,15 @@ class AsvzEnroller:
             if ready is True:
                 return
 
-    def __wait_for_free_places(self, driver):
+    def __wait_for_free_places(self, driver, timeout_seconds=600):
+        """
+        Wait until the lesson has a free spot, bounded by ``timeout_seconds``.
+
+        Returns True once a free spot is available, or False if the wait timed
+        out or the lesson has already started. It is only used as a fallback
+        after a failed strike, so it never delays the initial attempt.
+        """
+        deadline = datetime.now() + timedelta(seconds=timeout_seconds)
         while True:
             num_free_spots_raw = driver.find_element(
                 By.XPATH, "//dl[contains(., 'Freie Plätze')]/dd/span"
@@ -1003,20 +1016,27 @@ class AsvzEnroller:
 
             if num_free_spots > 0:
                 # has free places
-                return
+                return True
 
             if datetime.today() > self.lesson_start:
-                raise AsvzBotException(
-                    "Stopping enrollment because lesson has started."
+                logging.info("Lesson has started. Stopping wait for free spots.")
+                return False
+
+            if datetime.now() >= deadline:
+                logging.info(
+                    "No free spot appeared within {} minutes. Giving up.".format(
+                        timeout_seconds // 60
+                    )
                 )
+                return False
 
             retry_interval_sec = 60 if self.retry_full else 30
+            remaining = (deadline - datetime.now()).total_seconds()
+            sleep_sec = min(retry_interval_sec, max(1, remaining))
             logging.info(
-                "Lesson is booked out. Rechecking in {} secs..".format(
-                    retry_interval_sec
-                )
+                "Lesson is booked out. Rechecking in {:.0f} secs..".format(sleep_sec)
             )
-            time.sleep(retry_interval_sec)
+            time.sleep(sleep_sec)
             driver.refresh()
 
     def __wait_for_slot_advanced(self, driver):
