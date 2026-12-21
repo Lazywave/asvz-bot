@@ -7,6 +7,14 @@
 #   ./lesson.sh <lesson-id> --no-push --no-deploy
 set -eu
 
+# When launched directly from PowerShell via Git's sh.exe, /usr/bin may not
+# be on PATH yet. Add it so standard tools (dirname, ssh, ...) resolve.
+case ":$PATH:" in
+    *":/usr/bin:"*) ;;
+    *) PATH="/usr/bin:/bin:$PATH" ;;
+esac
+export PATH
+
 if [ "$#" -lt 1 ] || [ -z "${1:-}" ]; then
     echo "Usage: $0 <lesson-id> [--no-push] [--no-deploy]" >&2
     exit 1
@@ -31,16 +39,18 @@ done
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 cd "$SCRIPT_DIR"
 
-if [ -f .venv/Scripts/python.exe ]; then
+if [ -x .venv/Scripts/python.exe ]; then
     PYTHON=".venv/Scripts/python.exe"
-elif [ -f .venv/bin/python ]; then
+elif [ -x .venv/bin/python ]; then
     PYTHON=".venv/bin/python"
-elif command -v python3 >/dev/null 2>&1; then
+elif command -v python3 >/dev/null 2>&1 && python3 --version >/dev/null 2>&1; then
     PYTHON="python3"
-elif command -v python >/dev/null 2>&1; then
+elif command -v python >/dev/null 2>&1 && python --version >/dev/null 2>&1; then
     PYTHON="python"
+elif command -v py >/dev/null 2>&1 && py --version >/dev/null 2>&1; then
+    PYTHON="py"
 else
-    echo "Python not found (looked for .venv and python3/python in PATH)." >&2
+    echo "Python not found (looked for .venv, python3, python and py)." >&2
     exit 1
 fi
 
