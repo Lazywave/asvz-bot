@@ -296,7 +296,7 @@ class AsvzEnroller:
         lesson_url = None
         driver = None
         try:
-            driver = AsvzEnroller.get_driver(geckodriver_path, proxy_url)
+            driver = AsvzEnroller.get_driver(geckodriver_path, proxy_url, headless)
             driver.get(sport_url)
             driver.implicitly_wait(IMPLICIT_WAIT_SECONDS)
 
@@ -335,15 +335,15 @@ class AsvzEnroller:
             )
             if lesson_start != expected_lesson_start:
                 logging.error(
-                    "No lesson on the specified date and time! Most likely, you are trying to enroll on a holiday."
+                    "No lesson on the specified date and time! Most likely, the lesson is cancelled or you are trying to enroll on a holiday."
                 )
-                exit(2)
+                raise AsvzBotException("No lesson on the specified date and time")
 
         except NoSuchElementException:
             logging.error(
                 "Lesson not found! Make sure the lesson is visible on the above URL and the name of the trainer matches."
             )
-            exit(1)
+            raise AsvzBotException("Lesson not found")
         finally:
             if driver is not None:
                 driver.quit()
@@ -1549,54 +1549,85 @@ def main():
 
     geckodriver_path = get_geckodriver_path(args.proxy)
 
-    enroller = None
-    if args.type == "lesson":
-        lesson_url = "{}/tn/lessons/{}".format(LESSON_BASE_URL, args.lesson_id)
-        enroller = AsvzEnroller(
-            geckodriver_path,
-            lesson_url,
-            creds,
-            args.proxy,
-            args.headless,
-            args.retry_full,
-            args.dry_run,
+    def build_enroller():
+        if args.type == "lesson":
+            lesson_url = "{}/tn/lessons/{}".format(LESSON_BASE_URL, args.lesson_id)
+            return AsvzEnroller(
+                geckodriver_path,
+                lesson_url,
+                creds,
+                args.proxy,
+                args.headless,
+                args.retry_full,
+                args.dry_run,
+            )
+        if args.type == "event":
+            lesson_url = "{}/tn/events/{}".format(LESSON_BASE_URL, args.event_id)
+            return AsvzEnroller(
+                geckodriver_path,
+                lesson_url,
+                creds,
+                args.proxy,
+                args.headless,
+                args.retry_full,
+                args.dry_run,
+            )
+        if args.type == "training":
+            return AsvzEnroller.from_lesson_attributes(
+                geckodriver_path,
+                args.weekday,
+                args.start_time,
+                args.trainer,
+                args.facility,
+                args.level,
+                args.sport_id,
+                args.proxy,
+                creds,
+                args.headless,
+                args.retry_full,
+                args.dry_run,
+            )
+        raise AsvzBotException("Unknown enrollment type: '{}'".format(args.type))
+
+    try:
+        retry_minutes = int(os.getenv("ASVZ_RECURRING_RETRY_MINUTES", "360"))
+    except ValueError:
+        retry_minutes = 360
+    recurring_retry_interval = timedelta(minutes=max(1, retry_minutes))
+
+    def wait_before_recurring_retry():
+        retry_at = datetime.now() + recurring_retry_interval
+        logging.info(
+            "Recurring mode: retrying at {}".format(retry_at.strftime("%d.%m.%Y %H:%M"))
         )
-    elif args.type == "event":
-        lesson_url = "{}/tn/events/{}".format(LESSON_BASE_URL, args.event_id)
-        enroller = AsvzEnroller(
-            geckodriver_path,
-            lesson_url,
-            creds,
-            args.proxy,
-            args.headless,
-            args.retry_full,
-            args.dry_run,
-        )
-    elif args.type == "training":
-        enroller = AsvzEnroller.from_lesson_attributes(
-            geckodriver_path,
-            args.weekday,
-            args.start_time,
-            args.trainer,
-            args.facility,
-            args.level,
-            args.sport_id,
-            args.proxy,
-            creds,
-            args.headless,
-            args.retry_full,
-            args.dry_run,
-        )
-    else:
-        raise AsvzBotException("Unknown enrollment type: '{}".format(args.type))
+        while datetime.now() < retry_at:
+            remaining = (retry_at - datetime.now()).total_seconds()
+            time.sleep(min(remaining, 1800))
 
     while True:
-        enroller.enroll()
+        try:
+            enroller = build_enroller()
+            enroller.enroll()
+        except Exception as e:
+            if not args.recurring:
+                raise
+            logging.error(
+                "Enrollment cycle failed (lesson cancelled or unavailable?): {}. "
+                "Keeping container alive.".format(e)
+            )
+            wait_before_recurring_retry()
+            continue
+
         if not args.recurring:
             break
 
+        next_cycle = enroller.lesson_start + timedelta(days=1)
+        if next_cycle <= datetime.now():
+            wait_before_recurring_retry()
+            continue
+
         logging.info("Wait for next enrollment (recurring event)")
-        AsvzEnroller.wait_until(enroller.lesson_start + timedelta(days=1))
+        AsvzEnroller.wait_until(next_cycle)
 
 
 if __name__ == "__main__":
