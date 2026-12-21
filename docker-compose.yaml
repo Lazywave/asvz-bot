@@ -42,6 +42,16 @@ services:
       - env-files/single-lesson-798424.env
     restart: "no"
 
+  single-lesson-798161:
+    container_name: single-lesson-798161
+    image: asvz-bot
+    build:
+      context: .
+    env_file:
+      - env-files/credentials.env
+      - env-files/single-lesson-798161.env
+    restart: "no"
+
   # --- Not started (kept for reference) ---
   # thursday-volley:
   #   container_name: thursday-volley
