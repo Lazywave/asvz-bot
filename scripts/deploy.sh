@@ -83,8 +83,15 @@ add_service() {
     services_to_start="$services_to_start $service"
 }
 
-for service in $($COMPOSE config --services); do
+services=$($COMPOSE config --services)
+
+for service in $services; do
     cid=$($COMPOSE ps -a -q "$service" 2>/dev/null || true)
+
+    if [ -z "$cid" ] && docker inspect "$service" >/dev/null 2>&1; then
+        echo "[deploy] $service: removing stale container with conflicting name"
+        docker rm -f "$service" >/dev/null 2>&1 || true
+    fi
 
     if [ -z "$cid" ]; then
         echo "[deploy] $service: container missing -> starting"
@@ -122,6 +129,21 @@ for service in $($COMPOSE config --services); do
 
     echo "[deploy] $service: state=$state -> ensuring up to date"
     add_service "$service" "$cid"
+done
+
+# Remove leftover single-lesson containers that are no longer defined.
+for container in $(docker ps -a --format '{{.Names}}' | grep '^single-lesson-' || true); do
+    active=0
+    for service in $services; do
+        if [ "$container" = "$service" ]; then
+            active=1
+            break
+        fi
+    done
+    if [ "$active" -eq 0 ]; then
+        echo "[deploy] removing stale single-lesson container: $container"
+        docker rm -f "$container" >/dev/null 2>&1 || true
+    fi
 done
 
 if [ -n "$services_to_start" ]; then
