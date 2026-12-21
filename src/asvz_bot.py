@@ -8,22 +8,20 @@ import logging
 import os
 import re
 import time
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Optional
 
-
 from selenium import webdriver
 from selenium.common.exceptions import NoSuchElementException, TimeoutException
-from selenium.webdriver.firefox.options import Options
-from selenium.webdriver.firefox.service import Service
 from selenium.webdriver.common.by import By
 from selenium.webdriver.common.keys import Keys
+from selenium.webdriver.firefox.options import Options
+from selenium.webdriver.firefox.service import Service
 from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver.support.ui import WebDriverWait
 from webdriver_manager.firefox import GeckoDriverManager
-
-
 
 TIMEFORMAT = "%H:%M"
 
@@ -73,7 +71,8 @@ LEVELS = {
     "Einsteiger 2 + Mittlere": 2375,
     "Mittlere": 880,
     "Mittlere + Fortgeschrittene": 2110,
-    "Fortgeschrittene": 726}
+    "Fortgeschrittene": 726,
+}
 
 FACILITIES = {
     "CAB Move": 45614,
@@ -99,7 +98,7 @@ FACILITIES = {
     "Bad Bungertwies": 45602,
 }
 
-DEBUG = os.getenv('ASVZ_DEBUG') == "true"
+DEBUG = os.getenv("ASVZ_DEBUG") == "true"
 
 logging.basicConfig(
     format="%(asctime)s.%(msecs)03d %(levelname)-8s %(message)s",
@@ -107,10 +106,12 @@ logging.basicConfig(
     datefmt="%Y-%m-%d %H:%M:%S",
 )
 
+
 def str_to_bool(val: Optional[str]) -> Optional[bool]:
     if val is None or val == "":
         return None
     return val.lower() == "true"
+
 
 class EnvVariables:
     """
@@ -125,8 +126,12 @@ class EnvVariables:
     cred_organization: Optional[str] = os.environ.get("ASVZ_ORGANIZATION") or None
     cred_username: Optional[str] = os.environ.get("ASVZ_USERNAME") or None
     cred_password: Optional[str] = os.environ.get("ASVZ_PASSWORD") or None
-    save_credentials: Optional[bool] = str_to_bool(os.environ.get("ASVZ_SAVE_CREDENTIALS"))
-    recurring_event: Optional[bool] = str_to_bool(os.environ.get("ASVZ_RECURRING_EVENT"))
+    save_credentials: Optional[bool] = str_to_bool(
+        os.environ.get("ASVZ_SAVE_CREDENTIALS")
+    )
+    recurring_event: Optional[bool] = str_to_bool(
+        os.environ.get("ASVZ_RECURRING_EVENT")
+    )
 
     # Lesson values
     lesson_id: Optional[str] = os.environ.get("ASVZ_LESSON_ID") or None
@@ -143,9 +148,9 @@ class EnvVariables:
     retry_full: Optional[bool] = str_to_bool(os.environ.get("ASVZ_RETRY_FULL"))
 
 
+IMPLICIT_WAIT_SECONDS = 15
 
-ISSUES_URL = "https://github.com/fbuetler/asvz-bot/issues"
-NO_SUCH_ELEMENT_ERR_MSG = f"Element on website not found! This may happen when the website was updated recently. Please report this incident to: {ISSUES_URL}"
+NO_SUCH_ELEMENT_ERR_MSG = "Element on website not found! This may happen when the website was updated recently."
 
 
 LESSON_ENROLLMENT_NUMBER_REGEX = re.compile(r".*Platz\-Nr\.\s(\d+).*")
@@ -176,10 +181,24 @@ class AsvzBotException(Exception):
     pass
 
 
+@contextmanager
+def implicit_wait_disabled(driver):
+    """Temporarily disable Selenium's implicit wait.
+
+    Implicit waits multiply every polling step of WebDriverWait/EC, making
+    login and consent handling unnecessarily slow whenever an element is
+    absent. Restore the default wait afterwards.
+    """
+    driver.implicitly_wait(0)
+    try:
+        yield
+    finally:
+        driver.implicitly_wait(IMPLICIT_WAIT_SECONDS)
+
 
 class CredentialsManager:
     def __init__(self, org, uname, password, save_credentials):
-        
+
         self.credential_file = Path(__file__).resolve().parent / CREDENTIALS_FILENAME
         self.credentials = self.__load()
         if self.credentials is None:
@@ -279,7 +298,7 @@ class AsvzEnroller:
         try:
             driver = AsvzEnroller.get_driver(geckodriver_path, proxy_url)
             driver.get(sport_url)
-            driver.implicitly_wait(15)
+            driver.implicitly_wait(IMPLICIT_WAIT_SECONDS)
 
             day_ele = driver.find_element(
                 By.XPATH, "//div[@class='teaser-list-calendar__day']"
@@ -305,7 +324,7 @@ class AsvzEnroller:
 
             # When there is no lesson on the requested day, the ASVZ webpage returns the first lesson on the next day with lessons.
             driver.get(lesson_url)
-            driver.implicitly_wait(15)
+            driver.implicitly_wait(IMPLICIT_WAIT_SECONDS)
             lesson_start = AsvzEnroller.__get_enrollment_and_start_time(driver)[1]
             expected_lesson_start = datetime(
                 weekday_date.year,
@@ -329,37 +348,50 @@ class AsvzEnroller:
             if driver is not None:
                 driver.quit()
 
-        return cls(geckodriver_path, lesson_url, creds, proxy_url, headless, retry_full, dry_run)
+        return cls(
+            geckodriver_path,
+            lesson_url,
+            creds,
+            proxy_url,
+            headless,
+            retry_full,
+            dry_run,
+        )
 
     @staticmethod
     def get_driver(geckodriver_path=None, proxy_url=None, headless=True):
-    # Create FirefoxOptions instance
+        # Create FirefoxOptions instance
         options = Options()
         options.add_argument("--private")  # For private browsing
         if headless:
             options.add_argument("--headless")  # For headless mode
-        options.add_argument("--no-sandbox")  # Required for running as root user in Docker container
-        options.add_argument("--disable-dev-shm-usage")  # Required for running as root user in Docker container
+        options.add_argument(
+            "--no-sandbox"
+        )  # Required for running as root user in Docker container
+        options.add_argument(
+            "--disable-dev-shm-usage"
+        )  # Required for running as root user in Docker container
         options.set_preference("intl.accept_languages", "de")
         # Return as soon as the DOM is ready instead of waiting for every
         # resource, and skip images: a big speed-up on low-powered hosts
         # (e.g. a NAS running several browsers at once).
         options.set_capability("pageLoadStrategy", "eager")
         options.set_preference("permissions.default.image", 2)
-    
+
         if proxy_url is not None:
             # Set proxy if specified
             options.set_preference("network.proxy.type", 1)
             options.set_preference("network.proxy.http", proxy_url)
-            options.set_preference("network.proxy.http_port", 8080)  # Default port; adjust if necessary
+            options.set_preference(
+                "network.proxy.http_port", 8080
+            )  # Default port; adjust if necessary
             options.set_preference("network.proxy.ssl", proxy_url)
-            options.set_preference("network.proxy.ssl_port", 8080)  # Default port; adjust if necessary
+            options.set_preference(
+                "network.proxy.ssl_port", 8080
+            )  # Default port; adjust if necessary
 
         # Initialize Firefox WebDriver
-        return webdriver.Firefox(
-            service=Service(geckodriver_path),
-            options=options
-        )
+        return webdriver.Firefox(service=Service(geckodriver_path), options=options)
 
     @staticmethod
     def wait_until(target_time):
@@ -379,19 +411,27 @@ class AsvzEnroller:
 
             # If we've reached or passed the wakeup time, we're done
             if remaining_seconds <= 0:
-                logging.info(f"Ready for enrollment at {datetime.now().strftime('%H:%M:%S')}")
+                logging.info(
+                    f"Ready for enrollment at {datetime.now().strftime('%H:%M:%S')}"
+                )
                 return
 
             # If less than 10 minutes remain, enter "precise mode"
             if remaining_seconds <= 600:
-                logging.info(f"Entering precise wait mode. {remaining_seconds:.1f} seconds until enrollment window.")
+                logging.info(
+                    f"Entering precise wait mode. {remaining_seconds:.1f} seconds until enrollment window."
+                )
                 # In precise mode, check every 10 seconds to stay accurate
                 while True:
                     current_time = datetime.now()
-                    remaining_seconds = (final_wakeup_time - current_time).total_seconds()
+                    remaining_seconds = (
+                        final_wakeup_time - current_time
+                    ).total_seconds()
 
                     if remaining_seconds <= 0:
-                        logging.info(f"Ready for enrollment at {datetime.now().strftime('%H:%M:%S')}")
+                        logging.info(
+                            f"Ready for enrollment at {datetime.now().strftime('%H:%M:%S')}"
+                        )
                         return
 
                     # Sleep for small intervals, but no more than what's remaining
@@ -404,10 +444,13 @@ class AsvzEnroller:
 
             hours_remaining = remaining_seconds / 3600
             if hours_remaining >= 1:
-                logging.info(f"Enrollment in {hours_remaining:.1f} hours. Next check in {sleep_time / 60:.1f} minutes.")
+                logging.info(
+                    f"Enrollment in {hours_remaining:.1f} hours. Next check in {sleep_time / 60:.1f} minutes."
+                )
             else:
                 logging.info(
-                    f"Enrollment in {remaining_seconds / 60:.1f} minutes. Next check in {sleep_time / 60:.1f} minutes.")
+                    f"Enrollment in {remaining_seconds / 60:.1f} minutes. Next check in {sleep_time / 60:.1f} minutes."
+                )
 
             time.sleep(sleep_time)
 
@@ -418,9 +461,19 @@ class AsvzEnroller:
             if actual_elapsed > sleep_time * 1.5:
                 # Laptop likely went to sleep
                 logging.warning(
-                    f"Detected {actual_elapsed - sleep_time:.0f}s time jump. Laptop may have been sleeping. Recalculating...")
+                    f"Detected {actual_elapsed - sleep_time:.0f}s time jump. Laptop may have been sleeping. Recalculating..."
+                )
 
-    def __init__(self, geckodriver, lesson_url, creds, proxy_url=None, headless=True, retry_full=False, dry_run=False):
+    def __init__(
+        self,
+        geckodriver,
+        lesson_url,
+        creds,
+        proxy_url=None,
+        headless=True,
+        retry_full=False,
+        dry_run=False,
+    ):
         self.geckodriver = geckodriver
         self.lesson_url = lesson_url
         self.creds = creds
@@ -444,15 +497,17 @@ class AsvzEnroller:
         try:
             # Phase 1: Initial Discovery
             # We log in now to verify credentials and key timings (enrollment start, lesson start)
-            driver = AsvzEnroller.get_driver(self.geckodriver, self.proxy_url, self.headless)
+            driver = AsvzEnroller.get_driver(
+                self.geckodriver, self.proxy_url, self.headless
+            )
             driver.get(self.lesson_url)
-            driver.implicitly_wait(15)
+            driver.implicitly_wait(IMPLICIT_WAIT_SECONDS)
             self.__organisation_login(driver)
             (
                 self.enrollment_start,
                 self.lesson_start,
             ) = AsvzEnroller.__get_enrollment_and_start_time(driver)
-            
+
             # Phase 2: Enrollment Check
             enrolled_check = AsvzEnroller.__check_enrollment(driver)
             if enrolled_check["success"]:
@@ -462,58 +517,76 @@ class AsvzEnroller:
             if self.lesson_start < datetime.now():
                 logging.info("The selected lesson is in the past. Skipping enrollment.")
                 return
-            
-            logging.info(f"Enrollment starts at {self.enrollment_start.strftime('%d.%m.%Y %H:%M:%S')}")
+
+            logging.info(
+                f"Enrollment starts at {self.enrollment_start.strftime('%d.%m.%Y %H:%M:%S')}"
+            )
 
             # Dry run: credentials and the lesson page have been validated.
             # Stop here so that no enrollment is actually submitted.
             if self.dry_run:
-                logging.info("DRY RUN: login and lesson lookup succeeded. Skipping enrollment.")
+                logging.info(
+                    "DRY RUN: login and lesson lookup succeeded. Skipping enrollment."
+                )
                 return
 
             # Phase 2: The Wait (Sleep vs Pre-Warm)
             # If enrollment is far away (> 5 mins), close browser to save resources and sleep.
             # We wake up 2 minutes before to "pre-warm".
-            
+
             now = datetime.now()
             pre_warm_buffer = timedelta(minutes=2)
-            
+
             # If we have more than (Pre-Warm + 3 mins) time, we can afford to close and sleep.
             if self.enrollment_start - now > (pre_warm_buffer + timedelta(minutes=3)):
-                logging.info("Enrollment is far away. Closing browser/session to save resources.")
+                logging.info(
+                    "Enrollment is far away. Closing browser/session to save resources."
+                )
+                session_cookies = driver.get_cookies()
+                logging.debug(
+                    f"Saved {len(session_cookies)} session cookies for later reuse"
+                )
                 driver.quit()
                 driver = None
-                
+
                 wakeup_time = self.enrollment_start - pre_warm_buffer
-                logging.info(f"Going to sleep until {wakeup_time.strftime('%H:%M:%S')} (Pre-warm time).")
+                logging.info(
+                    f"Going to sleep until {wakeup_time.strftime('%H:%M:%S')} (Pre-warm time)."
+                )
                 AsvzEnroller.wait_until(wakeup_time)
-                
+
                 # Re-Awaken: Launch and Login ~2 mins before
                 logging.info("Waking up! Pre-warming browser and session...")
-                driver = AsvzEnroller.get_driver(self.geckodriver, self.proxy_url, self.headless)
+                driver = AsvzEnroller.get_driver(
+                    self.geckodriver, self.proxy_url, self.headless
+                )
                 driver.get(self.lesson_url)
-                driver.implicitly_wait(15)
+                driver.implicitly_wait(IMPLICIT_WAIT_SECONDS)
+                self.__restore_session_cookies(driver, session_cookies)
                 self.__organisation_login(driver)
-                
+
                 # Verify we are on the correct page
                 if driver.current_url != self.lesson_url:
                     driver.get(self.lesson_url)
-            
+
             # Phase 3: The Hover (Keeping Session Alive & Ready)
             # We are now < 5 minutes away. We keep the browser open.
-            
+
             # Only wait if enrollment hasn't started yet
             if datetime.now() < self.enrollment_start:
-                time_until_start = (self.enrollment_start - datetime.now()).total_seconds()
-                logging.info(f"Standing by. Enrollment opens in {time_until_start:.0f} seconds.")
-                
-                # We simply wait here. We assume 2 minutes is short enough to not timeout the session.
-                # But we can refresh at T-30s just to be safe and ensure fresh DOM.
-                while datetime.now() < self.enrollment_start - timedelta(seconds=15):
-                    # Sleep in small chunks to allow interrupt
-                    time.sleep(1)
-                    
-                # At T-15s, we are ready to pounce.
+                time_until_start = (
+                    self.enrollment_start - datetime.now()
+                ).total_seconds()
+                logging.info(
+                    f"Standing by. Enrollment opens in {time_until_start:.0f} seconds."
+                )
+
+                # Sleep directly until shortly before the window opens instead of
+                # waking up every second.
+                reactor_start = self.enrollment_start - timedelta(milliseconds=100)
+                sleep_seconds = (reactor_start - datetime.now()).total_seconds()
+                if sleep_seconds > 0:
+                    time.sleep(sleep_seconds)
                 logging.info("Approaching target time. Preparing to enroll...")
             else:
                 logging.info("Enrollment window is already open")
@@ -521,9 +594,9 @@ class AsvzEnroller:
             # Phase 4: The Strike
             # We use an atomic JavaScript injection to bypass Selenium's round-trip latency.
             # This combines detection and clicking into a single operation inside the browser.
-            
+
             logging.info("Starting enrollment sequence (Atomic JS mode)")
-            
+
             # Strike as early as possible. The reactor below polls for the
             # register button itself, so no slow pre-checks (free-spot polling
             # or re-login) are done here: they previously delayed the click by
@@ -534,50 +607,61 @@ class AsvzEnroller:
                     f"Enrollment window already open (late by {late_by:.0f}s); striking immediately."
                 )
 
-            # Atomic Strike script: Checks if button exists and is enabled, then clicks it.
-            # Returns the millisecond time if clicked, or null if not.
-            strike_script = """
-            var btn = document.getElementById('btnRegister');
-            if (btn && !btn.disabled && btn.offsetParent !== null) {
-                btn.click();
-                return new Date().getTime();
-            }
-            return null;
-            """
-
             try:
                 # --- Reactive Polling Mode ---
-                logging.info(f"Target Time: {self.enrollment_start.strftime('%H:%M:%S.%f')[:-3]}")
-                
+                logging.info(
+                    f"Target Time: {self.enrollment_start.strftime('%H:%M:%S.%f')[:-3]}"
+                )
+
                 # Wait until T-0.1s to start the reactor
                 waittime = self.enrollment_start - timedelta(milliseconds=100)
-                if datetime.now() < waittime:
-                     logging.info(f"Waiting for reactor start: {waittime.strftime('%H:%M:%S.%f')[:-3]}")
-                     while datetime.now() < waittime:
-                        time.sleep(0.01)
+                wait_seconds = (waittime - datetime.now()).total_seconds()
+                if wait_seconds > 0:
+                    logging.info(
+                        f"Waiting for reactor start: {waittime.strftime('%H:%M:%S.%f')[:-3]}"
+                    )
+                    time.sleep(wait_seconds)
 
-                logging.info("Engaging Reactor. Polling for button...")
-                
+                logging.info("Engaging Reactor. Polling for button in browser...")
+
                 clicked = False
-                # If we are already late and hunting, don't spam the 5ms loop for 5 mins
-                timeout_seconds = 15 if (self.retry_full and datetime.now() > self.enrollment_start + timedelta(seconds=30)) else 300
+                # If we are already late and hunting, don't keep the reactor for 5 mins
+                timeout_seconds = (
+                    15
+                    if (
+                        self.retry_full
+                        and datetime.now()
+                        > self.enrollment_start + timedelta(seconds=30)
+                    )
+                    else 300
+                )
                 end_time = datetime.now() + timedelta(seconds=timeout_seconds)
-                
-                # Reactor Loop
+
+                # Reactor Loop: polling happens in JavaScript inside the browser,
+                # so Selenium only has to make one call per chunk instead of
+                # hundreds per second.
                 while datetime.now() < end_time:
-                    # 1. Attempt Strike
-                    click_timestamp = driver.execute_script(strike_script)
-                    
-                    if click_timestamp:
-                        # We clicked!
+                    remaining = (end_time - datetime.now()).total_seconds()
+                    if remaining <= 0:
+                        break
+                    result = self.__click_register_when_ready(
+                        driver, min(2.0, remaining), poll_interval_ms=10
+                    )
+
+                    if result:
+                        click_timestamp = result["clickedAt"]
                         click_time = datetime.fromtimestamp(click_timestamp / 1000.0)
-                        reaction_time = (click_time - self.enrollment_start).total_seconds()
-                        logging.info(f"CLICK! Time: {click_time.strftime('%H:%M:%S.%f')[:-3]} | Reaction: {reaction_time:.3f}s")
-                        
+                        reaction_time = (
+                            click_time - self.enrollment_start
+                        ).total_seconds()
+                        logging.info(
+                            f"CLICK! Time: {click_time.strftime('%H:%M:%S.%f')[:-3]} | Reaction: {reaction_time:.3f}s"
+                        )
+
                         # 2. Verify if it stuck (Reactive Verification)
                         # Give the UI a moment (50ms) to react (disable button / spinner / navigation)
                         time.sleep(0.05)
-                        
+
                         # Check button state again
                         # If the button is STILL enabled, it means our click was rejected or ignored.
                         # We must RETRY immediately.
@@ -587,28 +671,27 @@ class AsvzEnroller:
                             if (btn.disabled) return 'disabled';
                             return 'active';
                         """)
-                        
-                        if btn_state == 'active':
-                            logging.warning("Click ignored (Button still active). RETRYING immediately!")
-                            time.sleep(0.05) # Small backoff to avoid spamming 400s
+
+                        if btn_state == "active":
+                            logging.warning(
+                                "Click ignored (Button still active). RETRYING immediately!"
+                            )
+                            time.sleep(0.05)  # Small backoff to avoid spamming 400s
                             continue
                         else:
                             logging.info(f"Success? Button state is now: {btn_state}")
                             clicked = True
                             break
-                    
-                    # If button not ready, sleep small and loop
-                    time.sleep(0.005)
 
                 if not clicked:
-                        logging.error("Timed out waiting for register button.")
-                        raise TimeoutException("Button never appeared")
+                    logging.error("Timed out waiting for register button.")
+                    raise TimeoutException("Button never appeared")
 
                 logging.info("Submitted enrollment request. Verifying result...")
                 time.sleep(1.5)
-                
+
                 checks = AsvzEnroller.__check_enrollment(driver)
-                
+
                 if not checks["success"]:
                     logging.warning("Initial check failed. Waiting a bit more...")
                     time.sleep(3)
@@ -619,27 +702,39 @@ class AsvzEnroller:
                     # Just in case, try to print page source or something?
                     raise NoSuchElementException("Enrollment confirmation not found")
 
-                logging.info("Successfully enrolled. Train hard and have fun!")
-                if checks["enmbr"] > 0:
-                    logging.info(f"Your enrollment number is {checks['enmbr']}")
-                else:
-                    logging.warning("Enrollment might have not been successful. Please check your E-Mail.")
+                self.__log_enrollment_success(checks)
 
             except TimeoutException:
+                enrolled = False
                 if self.retry_full:
-                    logging.info("Initial rush missed. Entering 'Wait for Slot' mode...")
+                    logging.info(
+                        "Initial rush missed. Entering 'Wait for Slot' mode..."
+                    )
                     if self.__wait_for_slot_advanced(driver):
-                        # Spot found, retry enrollment one more time
-                        logging.info("Retrying enrollment after spot found...")
-                        # Run the strike loop again briefly
-                        self.__run_strike_loop(driver)
+                        logging.info("Spot found and clicked. Verifying enrollment...")
+                        time.sleep(1.5)
+                        checks = AsvzEnroller.__check_enrollment(driver)
+                        if checks["success"]:
+                            enrolled = True
+                            self.__log_enrollment_success(checks)
+                        else:
+                            logging.info("Retrying enrollment after spot found...")
+                            enrolled = self.__run_strike_loop(driver)
                 else:
-                    logging.info("Place was taken or button didn't appear; waiting for a free spot...")
+                    logging.info(
+                        "Place was taken or button didn't appear; waiting for a free spot..."
+                    )
                     if self.__wait_for_free_places(driver):
                         logging.info("Free spot appeared, retrying enrollment...")
                         self.__organisation_login(driver)
-                        self.__run_strike_loop(driver)
-                 
+                        enrolled = self.__run_strike_loop(driver)
+
+                if not enrolled:
+                    logging.error(
+                        "Enrollment failed: no free spot / register button did not appear."
+                    )
+                    raise AsvzBotException("Enrollment failed")
+
         except NoSuchElementException:
             logging.error(NO_SUCH_ELEMENT_ERR_MSG)
             if driver is not None:
@@ -648,7 +743,6 @@ class AsvzEnroller:
         finally:
             if driver is not None:
                 driver.quit()
-
 
     @staticmethod
     def __check_enrollment(driver):
@@ -661,7 +755,7 @@ class AsvzEnroller:
             )
 
             enrollment_els = enrollment_container.find_elements(By.TAG_NAME, "span")
-            
+
             for el in enrollment_els:
                 text = el.get_attribute("innerHTML")
                 if "Eingeschrieben" in text:
@@ -670,11 +764,93 @@ class AsvzEnroller:
                     match = LESSON_ENROLLMENT_NUMBER_REGEX.match(text)
                     if match:
                         enrollment_number = match.group(1)
-            
-        except NoSuchElementException:
-            success=False
 
-        return { "success": success, "enmbr": int(enrollment_number) }
+        except NoSuchElementException:
+            success = False
+
+        return {"success": success, "enmbr": int(enrollment_number)}
+
+    @staticmethod
+    def __log_enrollment_success(checks):
+        logging.info("Successfully enrolled. Train hard and have fun!")
+        if checks["enmbr"] > 0:
+            logging.info(f"Your enrollment number is {checks['enmbr']}")
+        else:
+            logging.warning(
+                "Enrollment might have not been successful. Please check your E-Mail."
+            )
+
+    @staticmethod
+    def __click_register_when_ready(driver, timeout_seconds, poll_interval_ms=10):
+        """Wait for and click the register button inside the browser.
+
+        Returns the click timestamp in milliseconds since epoch, or None if the
+        button did not become available within ``timeout_seconds``. Keeping the
+        polling loop in JavaScript avoids hundreds of Selenium round-trips per
+        second and is much lighter on low-powered hosts.
+        """
+        timeout_seconds = max(0.1, timeout_seconds)
+        driver.set_script_timeout(timeout_seconds + 10)
+        script = """
+        var done = arguments[arguments.length - 1];
+        var timeoutMs = arguments[0];
+        var pollMs = arguments[1];
+        var deadline = Date.now() + timeoutMs;
+        function attempt() {
+            var btn = document.getElementById('btnRegister');
+            if (btn && !btn.disabled && btn.offsetParent !== null) {
+                var ts = Date.now();
+                btn.click();
+                done({clickedAt: ts});
+                return;
+            }
+            if (Date.now() >= deadline) {
+                done(null);
+                return;
+            }
+            setTimeout(attempt, pollMs);
+        }
+        attempt();
+        """
+        return driver.execute_async_script(
+            script, int(timeout_seconds * 1000), poll_interval_ms
+        )
+
+    @staticmethod
+    def __restore_session_cookies(driver, cookies):
+        """Restore session cookies after a browser restart to avoid re-login."""
+        if not cookies:
+            return
+
+        added = 0
+        for cookie in cookies:
+            cleaned = {
+                key: cookie[key]
+                for key in (
+                    "name",
+                    "value",
+                    "path",
+                    "domain",
+                    "secure",
+                    "httpOnly",
+                    "expiry",
+                )
+                if key in cookie and cookie[key] is not None
+            }
+            try:
+                driver.add_cookie(cleaned)
+                added += 1
+            except Exception as e:
+                logging.debug(f"Could not restore cookie {cookie.get('name')}: {e}")
+
+        if added:
+            logging.info(f"Restored {added} session cookies to reuse login")
+            driver.refresh()
+
+    @staticmethod
+    def get_lesson_start_time(driver):
+        """Public helper used by maintenance scripts to read a lesson's start time."""
+        return AsvzEnroller.__get_lesson_time(driver)
 
     @staticmethod
     def __get_enrollment_and_start_time(driver):
@@ -726,7 +902,9 @@ class AsvzEnroller:
             )
 
         logging.info(
-            "Enrollment starts {}".format(enrollment_start.strftime("on %d.%m.%Y at %H:%M:%S"))
+            "Enrollment starts {}".format(
+                enrollment_start.strftime("on %d.%m.%Y at %H:%M:%S")
+            )
         )
         return enrollment_start
 
@@ -739,7 +917,7 @@ class AsvzEnroller:
         except NoSuchElementException:
             # If no section called "Datum/Zeit" is found, look for "dt" with "Lektionen"
             lesson_interval_raw = driver.find_element(
-                By.XPATH, "//dt[contains(., 'Lektionen')]/following-sibling::dd[0]"
+                By.XPATH, "//dt[contains(., 'Lektionen')]/following-sibling::dd[1]"
             )
 
         # lesson_interval_raw is like 'Mo, 10.05.2021 06:55 - 08:05'
@@ -758,7 +936,9 @@ class AsvzEnroller:
                 "Failed to parse lesson start time: '{}'".format(lesson_start_raw)
             )
 
-        logging.info("Lesson starts {}".format(lesson_start.strftime("on %d.%m.%Y at %H:%M:%S")))
+        logging.info(
+            "Lesson starts {}".format(lesson_start.strftime("on %d.%m.%Y at %H:%M:%S"))
+        )
         return lesson_start
 
     def __organisation_login(self, driver):
@@ -767,11 +947,14 @@ class AsvzEnroller:
         # Check if we are already logged in (no login button)
         login_btn_xpath = "//button[@class='btn btn-default' and @title='Login'] | //a[@class='btn btn-default' and @title='Login & Anmelden']"
         try:
-            WebDriverWait(driver, 10).until(
-                EC.element_to_be_clickable((By.XPATH, login_btn_xpath))
-            ).click()
+            with implicit_wait_disabled(driver):
+                WebDriverWait(driver, 10).until(
+                    EC.element_to_be_clickable((By.XPATH, login_btn_xpath))
+                ).click()
         except TimeoutException:
-            logging.info("Login button not found or already logged in. Skipping login step.")
+            logging.info(
+                "Login button not found or already logged in. Skipping login step."
+            )
             return
 
         logging.info("Login to '{}'".format(self.creds[CREDENTIALS_ORG]))
@@ -793,13 +976,16 @@ class AsvzEnroller:
                     )
                 )
                 driver.get(self.lesson_url)
-                driver.implicitly_wait(15)
+                driver.implicitly_wait(IMPLICIT_WAIT_SECONDS)
                 try:
-                    WebDriverWait(driver, 10).until(
-                        EC.element_to_be_clickable((By.XPATH, login_btn_xpath))
-                    ).click()
+                    with implicit_wait_disabled(driver):
+                        WebDriverWait(driver, 10).until(
+                            EC.element_to_be_clickable((By.XPATH, login_btn_xpath))
+                        ).click()
                 except TimeoutException:
-                    logging.info("Login button no longer present; assuming already logged in.")
+                    logging.info(
+                        "Login button no longer present; assuming already logged in."
+                    )
                     break
 
         logging.info("Submitted login credentials")
@@ -811,7 +997,9 @@ class AsvzEnroller:
 
         # Wait up to 60 seconds for the redirect back to ASVZ
         try:
-            WebDriverWait(driver, 60).until(lambda d: d.current_url.startswith(LESSON_BASE_URL))
+            WebDriverWait(driver, 60).until(
+                lambda d: d.current_url.startswith(LESSON_BASE_URL)
+            )
 
             # Wait for OAuth callback to finish (URL shouldn't contain /tn/auth)
             def auth_finished(d):
@@ -823,9 +1011,13 @@ class AsvzEnroller:
             logging.info("Valid login credentials")
 
             if driver.current_url != self.lesson_url:
-                logging.info(f"Redirected to {driver.current_url}. Navigating back to lesson page: {self.lesson_url}")
+                logging.info(
+                    f"Redirected to {driver.current_url}. Navigating back to lesson page: {self.lesson_url}"
+                )
                 driver.get(self.lesson_url)
-                WebDriverWait(driver, 20).until(lambda d: d.current_url == self.lesson_url)
+                WebDriverWait(driver, 20).until(
+                    lambda d: d.current_url == self.lesson_url
+                )
         except Exception as e:
             logging.warning(
                 "Authentication might have failed. Current URL is '{}'. Exception: {}".format(
@@ -834,6 +1026,11 @@ class AsvzEnroller:
             )
 
     def __navigate_and_submit_login(self, driver):
+        """Walk the login portal and submit credentials with implicit wait disabled."""
+        with implicit_wait_disabled(driver):
+            self.__navigate_and_submit_login_inner(driver)
+
+    def __navigate_and_submit_login_inner(self, driver):
         """Walk the login portal and submit the credentials (may raise TimeoutException)."""
         # Since 2026 clicking the login button redirects to the ASVZ login
         # portal (id.asvz.ch) before reaching the actual login form.
@@ -880,7 +1077,6 @@ class AsvzEnroller:
             else:
                 self.__organisation_login_default(driver)
 
-
     def __pass_asvz_login_portal(self, driver):
         """
         Since 2026 the ASVZ login button redirects to the ASVZ login portal
@@ -891,7 +1087,9 @@ class AsvzEnroller:
         """
         try:
             WebDriverWait(driver, 60).until(
-                EC.presence_of_element_located((By.XPATH, ASVZ_LOGIN_PORTAL_SECTION_XPATH))
+                EC.presence_of_element_located(
+                    (By.XPATH, ASVZ_LOGIN_PORTAL_SECTION_XPATH)
+                )
             )
         except TimeoutException:
             logging.debug("ASVZ login portal not detected; assuming legacy login page")
@@ -922,19 +1120,22 @@ class AsvzEnroller:
             )
         )
 
-        driver.find_element(By.XPATH, "//input[@id='AsvzId']").send_keys(
-            self.creds[CREDENTIALS_UNAME]
+        username_field = WebDriverWait(driver, 10).until(
+            EC.presence_of_element_located((By.XPATH, "//input[@id='AsvzId']"))
         )
-        driver.find_element(By.XPATH, "//input[@id='Password']").send_keys(
-            self.creds[CREDENTIALS_PW]
+        password_field = WebDriverWait(driver, 10).until(
+            EC.presence_of_element_located((By.XPATH, "//input[@id='Password']"))
         )
+        username_field.send_keys(self.creds[CREDENTIALS_UNAME])
+        password_field.send_keys(self.creds[CREDENTIALS_PW])
 
         submitbtn.click()
 
     def __organisation_login_switch_eduid(self, driver):
-        driver.find_element(By.XPATH, SWITCH_EDU_ID_USERNAME_XPATH).send_keys(
-            self.creds[CREDENTIALS_UNAME]
+        username_field = WebDriverWait(driver, 20).until(
+            EC.presence_of_element_located((By.XPATH, SWITCH_EDU_ID_USERNAME_XPATH))
         )
+        username_field.send_keys(self.creds[CREDENTIALS_UNAME])
 
         WebDriverWait(driver, 20).until(
             EC.element_to_be_clickable(
@@ -946,10 +1147,11 @@ class AsvzEnroller:
         ).click()
 
         try:
-            driver.find_element(By.XPATH, SWITCH_EDU_ID_PASSWORD_XPATH).send_keys(
-                self.creds[CREDENTIALS_PW]
+            password_field = WebDriverWait(driver, 20).until(
+                EC.presence_of_element_located((By.XPATH, SWITCH_EDU_ID_PASSWORD_XPATH))
             )
-        except NoSuchElementException:
+            password_field.send_keys(self.creds[CREDENTIALS_PW])
+        except (NoSuchElementException, TimeoutException):
             logging.error(
                 "Failed to insert password. Please ensure that your username is an email address."
             )
@@ -995,11 +1197,16 @@ class AsvzEnroller:
         submitbtn.click()
 
     def __accept_attribute_release(self, driver):
-        """Accept the identity provider's attribute-release consent page.
+        """Accept the identity provider's attribute-release consent page."""
+        with implicit_wait_disabled(driver):
+            self.__accept_attribute_release_inner(driver)
+
+    def __accept_attribute_release_inner(self, driver):
+        """Accept attribute release; no-op if no consent page appears.
 
         ETH (and possibly other providers) interpose a "Datenweitergabe
         bestätigen" page after authentication that must be accepted before the
-        login redirects back to ASVZ. This is a no-op if no such page appears.
+        login redirects back to ASVZ.
         """
         consent = (
             By.XPATH,
@@ -1080,30 +1287,30 @@ class AsvzEnroller:
 
     def __wait_for_slot_advanced(self, driver):
         """
-        High-frequency hunting strategy.
-        Uses 200ms JS polling (sub-human reaction time) while staying light on CPU.
+        High-frequency hunting strategy with in-browser polling.
+
+        One async WebDriver call watches the register button for up to three
+        minutes inside the browser instead of making a round-trip every 200ms.
         """
-        logging.info("Hunting for slots. Polling at 200ms (Aggressive mode)...")
+        logging.info("Hunting for slots. Polling in browser at 200ms...")
         last_refresh = datetime.now()
-        
-        # Minimized JS strike script for maximum speed
-        hunt_script = """
-            var b = document.getElementById('btnRegister');
-            if (b && !b.disabled && b.offsetParent !== null) {
-                b.click(); 
-                return true;
-            }
-            return false;
-        """
-        
+
         while datetime.now() < self.lesson_start:
-            # Atomic Strike: Check and Click in one go inside the browser
-            if driver.execute_script(hunt_script):
-                logging.info("!!! SPOT DETECTED AND CLICKED !!! Check enrollment status...")
+            remaining_lesson = (self.lesson_start - datetime.now()).total_seconds()
+            if remaining_lesson <= 0:
+                break
+            chunk_seconds = min(180.0, remaining_lesson)
+            result = self.__click_register_when_ready(
+                driver, chunk_seconds, poll_interval_ms=200
+            )
+            if result:
+                logging.info(
+                    "!!! SPOT DETECTED AND CLICKED !!! Check enrollment status..."
+                )
                 return True
-                
+
             # Periodic session refresh (every 3 minutes)
-            if (datetime.now() - last_refresh).total_seconds() > 180:
+            if (datetime.now() - last_refresh).total_seconds() >= 180:
                 logging.debug("Refreshing session keep-alive...")
                 driver.refresh()
                 try:
@@ -1111,34 +1318,27 @@ class AsvzEnroller:
                 except Exception:
                     pass
                 last_refresh = datetime.now()
-            
-            # 200ms is 5 checks per second. Sub-human reaction time (typical human is 250ms+).
-            # This is still very light on CPU as it's just a variable check in JS.
-            time.sleep(0.2)
-            
+
         logging.info("Lesson has started. Ending hunt.")
         return False
 
     def __run_strike_loop(self, driver):
         """Re-runs the atomic strike logic briefly after a spot is detected."""
-        strike_script = """
-        var btn = document.getElementById('btnRegister');
-        if (btn && !btn.disabled && btn.offsetParent !== null) {
-            btn.click();
-            return new Date().getTime();
-        }
-        return null;
-        """
         end_time = datetime.now() + timedelta(seconds=10)
         while datetime.now() < end_time:
-            if driver.execute_script(strike_script):
+            remaining = (end_time - datetime.now()).total_seconds()
+            if remaining <= 0:
+                break
+            result = self.__click_register_when_ready(
+                driver, min(2.0, remaining), poll_interval_ms=50
+            )
+            if result:
                 logging.info("Click submitted!")
                 time.sleep(2)
                 checks = AsvzEnroller.__check_enrollment(driver)
                 if checks["success"]:
-                    logging.info(f"Success! Enrolled with number {checks['enmbr']}")
+                    self.__log_enrollment_success(checks)
                     return True
-            time.sleep(0.5)
         return False
 
 
@@ -1155,15 +1355,18 @@ def get_geckodriver_path(proxy_url=None):
     system_path = "/usr/local/bin/geckodriver"
 
     import os
+
     if os.path.exists(system_path):
         logging.info(f"Using pre-installed geckodriver: {system_path}")
         return system_path
     else:
-        logging.warning(f"Pre-installed geckodriver not found at {system_path}, falling back to WebDriver Manager")
+        logging.warning(
+            f"Pre-installed geckodriver not found at {system_path}, falling back to WebDriver Manager"
+        )
 
         # Your existing WebDriver Manager code as fallback
         if proxy_url is not None:
-             logging.info(f"Using proxy: {proxy_url}")
+            logging.info(f"Using proxy: {proxy_url}")
 
         webdriver_manager = None
         try:
@@ -1213,7 +1416,7 @@ def main():
     parser.add_argument(
         "--headless",
         default=not DEBUG,
-        type=lambda x: (str(x).lower() == 'true'),
+        type=lambda x: str(x).lower() == "true",
         help="Run in headless mode (default: true, unless ASVZ_DEBUG is set)",
     )
 
@@ -1327,7 +1530,7 @@ def main():
         if EnvVariables.retry_full is not None
         else False,
     )
-    
+
     args = parser.parse_args()
 
     logging.info(f"Enrollment type: {args.type}")
@@ -1345,14 +1548,30 @@ def main():
         exit(1)
 
     geckodriver_path = get_geckodriver_path(args.proxy)
-    
+
     enroller = None
     if args.type == "lesson":
         lesson_url = "{}/tn/lessons/{}".format(LESSON_BASE_URL, args.lesson_id)
-        enroller = AsvzEnroller(geckodriver_path, lesson_url, creds, args.proxy, args.headless, args.retry_full, args.dry_run)
+        enroller = AsvzEnroller(
+            geckodriver_path,
+            lesson_url,
+            creds,
+            args.proxy,
+            args.headless,
+            args.retry_full,
+            args.dry_run,
+        )
     elif args.type == "event":
         lesson_url = "{}/tn/events/{}".format(LESSON_BASE_URL, args.event_id)
-        enroller = AsvzEnroller(geckodriver_path, lesson_url, creds, args.proxy, args.headless, args.retry_full, args.dry_run)
+        enroller = AsvzEnroller(
+            geckodriver_path,
+            lesson_url,
+            creds,
+            args.proxy,
+            args.headless,
+            args.retry_full,
+            args.dry_run,
+        )
     elif args.type == "training":
         enroller = AsvzEnroller.from_lesson_attributes(
             geckodriver_path,
@@ -1375,10 +1594,9 @@ def main():
         enroller.enroll()
         if not args.recurring:
             break
-        
+
         logging.info("Wait for next enrollment (recurring event)")
         AsvzEnroller.wait_until(enroller.lesson_start + timedelta(days=1))
-
 
 
 if __name__ == "__main__":

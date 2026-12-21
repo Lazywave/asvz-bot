@@ -1,7 +1,7 @@
 # Virtual env
 .venv
 venv
-src/bot-env
+src/bot_env
 
 # Ansible-Vault
 .secret
@@ -11,6 +11,7 @@ src/bot-env
 *.bak
 *.tmp
 *.log
+*.png
 
 # vim intermediary files
 *.swp

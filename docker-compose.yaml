@@ -112,13 +112,3 @@ services:
   #     - env-files/credentials.env
   #     - env-files/friday-burner-games.env
   #   restart: unless-stopped
-  #
-  # single-lesson:
-  #   container_name: single-lesson
-  #   image: asvz-bot
-  #   build:
-  #     context: .
-  #   env_file:
-  #     - env-files/credentials.env
-  #     - env-files/single-lesson.env
-  #   restart: "no"

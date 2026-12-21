@@ -23,6 +23,9 @@ tmx:
 deploy:
 	sh ./scripts/deploy.sh
 
+prune-lessons:
+	python3 scripts/prune_lessons.py $(if $(DRY_RUN),--dry-run,)
+
 
 help:
 	@echo "🛠️  Makefile Help — ASVZ Bot Project"
@@ -37,6 +40,7 @@ help:
 	@echo "  make docker [NAME=...] Run the bot in Docker (NAME=ALL or specific)."
 	@echo "  make tmx [NAME=...]      Run Docker in a tmux session named after the service."
 	@echo "  make deploy            Pull, rebuild and converge all services."
+	@echo "  make prune-lessons     Remove single-lesson configs for past lessons (DRY_RUN=1 to preview)."
 	@echo ""
 	@echo "Examples:"
 	@echo "  make setup"
