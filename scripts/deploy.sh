@@ -102,7 +102,22 @@ add_service() {
 services=$($COMPOSE config --services)
 
 for service in $services; do
-    cid=$($COMPOSE ps -a -q "$service" 2>/dev/null || true)
+    cids=$($COMPOSE ps -a -q "$service" 2>/dev/null || true)
+    cid=""
+
+    # Compose can leave old containers named "<old-id>_<container_name>"
+    # behind after an interrupted recreate. Keep only the exact-name container
+    # (every service here sets container_name equal to its service name).
+    for candidate in $cids; do
+        actual_name=$(docker inspect -f '{{.Name}}' "$candidate" 2>/dev/null || true)
+        actual_name=${actual_name#/}
+        if [ "$actual_name" = "$service" ] && [ -z "$cid" ]; then
+            cid="$candidate"
+        else
+            echo "[deploy] $service: removing unexpected/duplicate container '$actual_name'"
+            docker rm -f "$candidate" >/dev/null 2>&1 || true
+        fi
+    done
 
     if [ -z "$cid" ] && docker inspect "$service" >/dev/null 2>&1; then
         echo "[deploy] $service: removing stale container with conflicting name"
@@ -147,8 +162,9 @@ for service in $services; do
     add_service "$service" "$cid"
 done
 
-# Remove leftover single-lesson containers that are no longer defined.
-for container in $(docker ps -a --format '{{.Names}}' | grep '^single-lesson-' || true); do
+# Remove leftover single-lesson/ph-volley containers no longer defined,
+# including "<id>_<name>" leftovers from interrupted Compose recreates.
+for container in $(docker ps -a --format '{{.Names}}' | grep -E '(^|_)(single-lesson-[0-9]+|ph-volley)$' || true); do
     active=0
     for service in $services; do
         if [ "$container" = "$service" ]; then
@@ -157,7 +173,7 @@ for container in $(docker ps -a --format '{{.Names}}' | grep '^single-lesson-' |
         fi
     done
     if [ "$active" -eq 0 ]; then
-        echo "[deploy] removing stale single-lesson container: $container"
+        echo "[deploy] removing stale container: $container"
         docker rm -f "$container" >/dev/null 2>&1 || true
     fi
 done
