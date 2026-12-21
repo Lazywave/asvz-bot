@@ -32,16 +32,6 @@ services:
       - env-files/single-lesson-804792.env
     restart: "no"
 
-  single-lesson-798424:
-    container_name: single-lesson-798424
-    image: asvz-bot
-    build:
-      context: .
-    env_file:
-      - env-files/credentials.env
-      - env-files/single-lesson-798424.env
-    restart: "no"
-
   single-lesson-798161:
     container_name: single-lesson-798161
     image: asvz-bot
