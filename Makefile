@@ -20,6 +20,10 @@ tmx:
 	echo started asvz-bot in background
 	$(info Starting $(NAME) service)
 
+deploy:
+	sh ./scripts/deploy.sh
+
+
 help:
 	@echo "🛠️  Makefile Help — ASVZ Bot Project"
 	@echo ""
@@ -32,6 +36,7 @@ help:
 	@echo "  make enroll [ID=...]   Run the bot locally to enroll in a class with a lesson ID."
 	@echo "  make docker [NAME=...] Run the bot in Docker (NAME=ALL or specific)."
 	@echo "  make tmx [NAME=...]      Run Docker in a tmux session named after the service."
+	@echo "  make deploy            Pull, rebuild and converge all services."
 	@echo ""
 	@echo "Examples:"
 	@echo "  make setup"

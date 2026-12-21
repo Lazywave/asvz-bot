@@ -1,36 +1,124 @@
 services:
+  # Weekly recurring volleyball training (PH Zürich).
+  # Runs continuously and re-enrolls every week.
   ph-volley:
     container_name: ph-volley
     image: asvz-bot
     build:
       context: .
     env_file:
+      - env-files/credentials.env
       - env-files/ph-volley.env
     restart: unless-stopped
 
-  friday-burner-games:
-    container_name: friday-burner-games
+  # One-off single lessons: wait for the enrollment window, enroll once, exit.
+  single-lesson-798954:
+    container_name: single-lesson-798954
     image: asvz-bot
     build:
       context: .
     env_file:
-      - env-files/friday-burner-games.env
-    restart: unless-stopped
+      - env-files/credentials.env
+      - env-files/single-lesson-798954.env
+    restart: "no"
 
-  thursday-volley:
-    container_name: thursday-volley
+  single-lesson-779806:
+    container_name: single-lesson-779806
     image: asvz-bot
     build:
       context: .
     env_file:
-      - env-files/thursday-volley.env
-    restart: unless-stopped
+      - env-files/credentials.env
+      - env-files/single-lesson-779806.env
+    restart: "no"
 
+  single-lesson-798751:
+    container_name: single-lesson-798751
+    image: asvz-bot
+    build:
+      context: .
+    env_file:
+      - env-files/credentials.env
+      - env-files/single-lesson-798751.env
+    restart: "no"
+
+  single-lesson-777767:
+    container_name: single-lesson-777767
+    image: asvz-bot
+    build:
+      context: .
+    env_file:
+      - env-files/credentials.env
+      - env-files/single-lesson-777767.env
+    restart: "no"
+
+  single-lesson-798161:
+    container_name: single-lesson-798161
+    image: asvz-bot
+    build:
+      context: .
+    env_file:
+      - env-files/credentials.env
+      - env-files/single-lesson-798161.env
+    restart: "no"
+
+  single-lesson-806353:
+    container_name: single-lesson-806353
+    image: asvz-bot
+    build:
+      context: .
+    env_file:
+      - env-files/credentials.env
+      - env-files/single-lesson-806353.env
+    restart: "no"
+
+  single-lesson-804792:
+    container_name: single-lesson-804792
+    image: asvz-bot
+    build:
+      context: .
+    env_file:
+      - env-files/credentials.env
+      - env-files/single-lesson-804792.env
+    restart: "no"
+
+  single-lesson-813452:
+    container_name: single-lesson-813452
+    image: asvz-bot
+    build:
+      context: .
+    env_file:
+      - env-files/credentials.env
+      - env-files/single-lesson-813452.env
+    restart: "no"
+
+  # --- Not started (kept for reference) ---
+  # thursday-volley:
+  #   container_name: thursday-volley
+  #   image: asvz-bot
+  #   build:
+  #     context: .
+  #   env_file:
+  #     - env-files/credentials.env
+  #     - env-files/thursday-volley.env
+  #   restart: unless-stopped
+  #
+  # friday-burner-games:
+  #   container_name: friday-burner-games
+  #   image: asvz-bot
+  #   build:
+  #     context: .
+  #   env_file:
+  #     - env-files/credentials.env
+  #     - env-files/friday-burner-games.env
+  #   restart: unless-stopped
+  #
   # single-lesson:
   #   container_name: single-lesson
   #   image: asvz-bot
   #   build:
   #     context: .
   #   env_file:
+  #     - env-files/credentials.env
   #     - env-files/single-lesson.env
   #   restart: "no"

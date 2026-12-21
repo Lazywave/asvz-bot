@@ -88,25 +88,60 @@ python3 asvz_bot.py training \
 
 ## Docker
 
-In order to run the script using docker, follow these two steps:
+In order to run the script using docker, follow these steps:
 
 1. Install docker and docker compose (usually included) as explained on the official docker [website](https://docs.docker.com/engine/install/).
 
-2. Configure event parameters in the `env` file. Provide the required values as described above or on the cli help. Make sure to comment out or remove any lines for values you are not using. 
-
-3. Build the image using the following command from the repository's base directory:
-   ```bash
-   docker compose --env-file env up --build
+2. Create `env-files/credentials.env` with your login credentials (this file is gitignored):
+   ```dotenv
+   ASVZ_ORGANIZATION=ETH
+   ASVZ_USERNAME=your_username
+   ASVZ_PASSWORD=your_password
    ```
 
-It is possible to configure multiple `env` files for different recurring events and start the bot with the appropriate one by specifying the `--env-file`
-flag as follows:
+3. Configure the event/lesson parameters in the corresponding env file under `env-files/`. The service definitions in `docker-compose.yaml` combine `credentials.env` with the lesson-specific env file.
 
-1. Copy the `env` file and name it after your desired event, using one of the following patterns: `myEvent.env` or `myEvent-env`
-2. Run the bot using the following command, where you replace the file name with your actual file name:
-    ```bash
-    docker compose --env-file myEvent.env up --build
-    ```
+4. Build the image and start the services from the repository's base directory:
+   ```bash
+   docker compose up --build -d
+   ```
+
+Multiple recurring events and single lessons are supported by adding a new env file under `env-files/` and a matching service in `docker-compose.yaml`.
+
+## Automatic updates on Synology NAS
+
+`scripts/deploy.sh` pulls the latest changes, rebuilds the image, starts new
+services and skips one-shot lesson containers that already completed
+successfully. Set up DSM to run it periodically:
+
+1. Install the Container Manager package (and Git if the NAS should pull the
+   repository itself).
+2. Clone the repository on the NAS, e.g. to `/volume1/docker/asvz-bot`, and
+   create `env-files/credentials.env` once on the NAS (same content as above,
+   then `chmod 600 env-files/credentials.env`).
+   - If the NAS already has old untracked `.env` files in `env-files/`, move
+     them aside before pulling this change for the first time: the lesson configs
+     are now tracked in git, so Git will refuse to overwrite untracked files.
+3. Test the script manually from an SSH session:
+   ```bash
+   /bin/sh /volume1/docker/asvz-bot/scripts/deploy.sh
+   ```
+4. Open **Control Panel → Task Scheduler → Create → Scheduled Task →
+   User-defined script**.
+   - **General**: give it a name (e.g. `asvz-bot deploy`), choose user `root`.
+   - **Schedule**: choose an interval (e.g. every 10–15 minutes), or daily if
+     you only want to check once a day.
+   - **Task Settings**: add the command below (adjust the repository path if
+     needed):
+     ```sh
+     /bin/sh /volume1/docker/asvz-bot/scripts/deploy.sh >> /volume1/docker/asvz-bot/deploy.log 2>&1
+     ```
+   - Enable the task and save. Check `deploy.log` for the first runs.
+
+Committing a new `single-lesson-<ID>.env` and its service entry to git is then
+enough for the NAS to pick it up on the next scheduled run. Completed lessons
+are skipped; failed one-shot containers are retried up to 3 times (override
+with `ASVZ_DEPLOY_MAX_RETRIES`).
 
 ## Make commands
 You can also use make commands. Get an overview of the commands with `make help`

@@ -11,13 +11,13 @@ src/bot-env
 *.bak
 *.tmp
 *.log
-*.png
 
 # vim intermediary files
 *.swp
 
 # scripts
 *.sh
+!scripts/*.sh
 
 # Editor configuration
 .idea
@@ -36,10 +36,15 @@ src/bot-env
 *-env
 *.json
 
-!env-files/example-*.env
+# Lesson/service configs contain no secrets and are tracked so the NAS can
+# pull new lessons automatically. Credentials stay in credentials.env.
+!env-files/*.env
+env-files/credentials.env
 !docker-compose.yaml.example
+
+# Deployment state created by scripts/deploy.sh
+.deploy-state
 
 # Pytest
 .pytest_cache
 __pycache__
-

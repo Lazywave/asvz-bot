@@ -279,7 +279,7 @@ class AsvzEnroller:
         try:
             driver = AsvzEnroller.get_driver(geckodriver_path, proxy_url)
             driver.get(sport_url)
-            driver.implicitly_wait(3)
+            driver.implicitly_wait(15)
 
             day_ele = driver.find_element(
                 By.XPATH, "//div[@class='teaser-list-calendar__day']"
@@ -305,7 +305,7 @@ class AsvzEnroller:
 
             # When there is no lesson on the requested day, the ASVZ webpage returns the first lesson on the next day with lessons.
             driver.get(lesson_url)
-            driver.implicitly_wait(3)
+            driver.implicitly_wait(15)
             lesson_start = AsvzEnroller.__get_enrollment_and_start_time(driver)[1]
             expected_lesson_start = datetime(
                 weekday_date.year,
@@ -341,6 +341,11 @@ class AsvzEnroller:
         options.add_argument("--no-sandbox")  # Required for running as root user in Docker container
         options.add_argument("--disable-dev-shm-usage")  # Required for running as root user in Docker container
         options.set_preference("intl.accept_languages", "de")
+        # Return as soon as the DOM is ready instead of waiting for every
+        # resource, and skip images: a big speed-up on low-powered hosts
+        # (e.g. a NAS running several browsers at once).
+        options.set_capability("pageLoadStrategy", "eager")
+        options.set_preference("permissions.default.image", 2)
     
         if proxy_url is not None:
             # Set proxy if specified
@@ -441,7 +446,7 @@ class AsvzEnroller:
             # We log in now to verify credentials and key timings (enrollment start, lesson start)
             driver = AsvzEnroller.get_driver(self.geckodriver, self.proxy_url, self.headless)
             driver.get(self.lesson_url)
-            driver.implicitly_wait(8)
+            driver.implicitly_wait(15)
             self.__organisation_login(driver)
             (
                 self.enrollment_start,
@@ -487,7 +492,7 @@ class AsvzEnroller:
                 logging.info("Waking up! Pre-warming browser and session...")
                 driver = AsvzEnroller.get_driver(self.geckodriver, self.proxy_url, self.headless)
                 driver.get(self.lesson_url)
-                driver.implicitly_wait(8)
+                driver.implicitly_wait(15)
                 self.__organisation_login(driver)
                 
                 # Verify we are on the correct page
@@ -758,12 +763,11 @@ class AsvzEnroller:
 
     def __organisation_login(self, driver):
         logging.debug("Start login process")
-        
+
         # Check if we are already logged in (no login button)
+        login_btn_xpath = "//button[@class='btn btn-default' and @title='Login'] | //a[@class='btn btn-default' and @title='Login & Anmelden']"
         try:
-            login_btn_xpath = "//button[@class='btn btn-default' and @title='Login'] | //a[@class='btn btn-default' and @title='Login & Anmelden']"
-            # Short wait to see if login button is even there
-            WebDriverWait(driver, 5).until(
+            WebDriverWait(driver, 10).until(
                 EC.element_to_be_clickable((By.XPATH, login_btn_xpath))
             ).click()
         except TimeoutException:
@@ -772,6 +776,65 @@ class AsvzEnroller:
 
         logging.info("Login to '{}'".format(self.creds[CREDENTIALS_ORG]))
 
+        # The login flow can be very slow on low-powered hosts (e.g. a NAS
+        # running several browsers at once), so retry the navigation a few
+        # times before giving up.
+        attempts = 3
+        for attempt in range(1, attempts + 1):
+            try:
+                self.__navigate_and_submit_login(driver)
+                break
+            except TimeoutException:
+                if attempt == attempts:
+                    raise
+                logging.warning(
+                    "Login navigation timed out (attempt {}/{}). Reloading and retrying...".format(
+                        attempt, attempts
+                    )
+                )
+                driver.get(self.lesson_url)
+                driver.implicitly_wait(15)
+                try:
+                    WebDriverWait(driver, 10).until(
+                        EC.element_to_be_clickable((By.XPATH, login_btn_xpath))
+                    ).click()
+                except TimeoutException:
+                    logging.info("Login button no longer present; assuming already logged in.")
+                    break
+
+        logging.info("Submitted login credentials")
+
+        # Some identity providers (e.g. ETH) show an attribute-release consent
+        # page ("Datenweitergabe bestätigen") that has to be accepted before the
+        # login can complete.
+        self.__accept_attribute_release(driver)
+
+        # Wait up to 60 seconds for the redirect back to ASVZ
+        try:
+            WebDriverWait(driver, 60).until(lambda d: d.current_url.startswith(LESSON_BASE_URL))
+
+            # Wait for OAuth callback to finish (URL shouldn't contain /tn/auth)
+            def auth_finished(d):
+                url = d.current_url
+                return "/tn/auth" not in url and "code=" not in url
+
+            WebDriverWait(driver, 60).until(auth_finished)
+
+            logging.info("Valid login credentials")
+
+            if driver.current_url != self.lesson_url:
+                logging.info(f"Redirected to {driver.current_url}. Navigating back to lesson page: {self.lesson_url}")
+                driver.get(self.lesson_url)
+                WebDriverWait(driver, 20).until(lambda d: d.current_url == self.lesson_url)
+        except Exception as e:
+            logging.warning(
+                "Authentication might have failed. Current URL is '{}'. Exception: {}".format(
+                    driver.current_url, e
+                )
+            )
+
+    def __navigate_and_submit_login(self, driver):
+        """Walk the login portal and submit the credentials (may raise TimeoutException)."""
         # Since 2026 clicking the login button redirects to the ASVZ login
         # portal (id.asvz.ch) before reaching the actual login form.
         self.__pass_asvz_login_portal(driver)
@@ -779,7 +842,7 @@ class AsvzEnroller:
         if self.creds[CREDENTIALS_ORG] == ASVZ_ORGANISATION_NAME:
             self.__organisation_login_asvz(driver)
         else:
-            WebDriverWait(driver, 20).until(
+            WebDriverWait(driver, 60).until(
                 EC.element_to_be_clickable(
                     (
                         By.XPATH,
@@ -789,13 +852,17 @@ class AsvzEnroller:
             ).click()
 
             # Wait for the SwitchAAI page to load
-            organization = WebDriverWait(driver, 30).until(
-                EC.presence_of_element_located((By.XPATH, "//input[@id='userIdPSelection_iddtext']"))
+            organization = WebDriverWait(driver, 60).until(
+                EC.presence_of_element_located(
+                    (By.XPATH, "//input[@id='userIdPSelection_iddtext']")
+                )
             )
 
             # Ensure the field is interactable
-            WebDriverWait(driver, 10).until(
-                EC.element_to_be_clickable((By.XPATH, "//input[@id='userIdPSelection_iddtext']"))
+            WebDriverWait(driver, 20).until(
+                EC.element_to_be_clickable(
+                    (By.XPATH, "//input[@id='userIdPSelection_iddtext']")
+                )
             )
 
             organization.send_keys("{}a".format(Keys.CONTROL))
@@ -806,43 +873,13 @@ class AsvzEnroller:
             time.sleep(3)
 
             if (
-                    self.creds[CREDENTIALS_ORG] == SWITCH_EDUID_ORGANISATION_NAME
-                    or self.creds[CREDENTIALS_ORG] == UZH_ORGANISATION_NAME
+                self.creds[CREDENTIALS_ORG] == SWITCH_EDUID_ORGANISATION_NAME
+                or self.creds[CREDENTIALS_ORG] == UZH_ORGANISATION_NAME
             ):
                 self.__organisation_login_switch_eduid(driver)
             else:
                 self.__organisation_login_default(driver)
 
-        logging.info("Submitted login credentials")
-
-        # Some identity providers (e.g. ETH) show an attribute-release consent
-        # page ("Datenweitergabe bestätigen") that has to be accepted before the
-        # login can complete.
-        self.__accept_attribute_release(driver)
-
-        # Wait up to 30 seconds for redirect
-        try:
-            WebDriverWait(driver, 30).until(lambda d: d.current_url.startswith(LESSON_BASE_URL))
-            
-            # Wait for OAuth callback to finish (URL shouldn't contain /tn/auth)
-            def auth_finished(d):
-                url = d.current_url
-                return "/tn/auth" not in url and "code=" not in url
-
-            WebDriverWait(driver, 30).until(auth_finished)
-            
-            logging.info("Valid login credentials")
-
-            if driver.current_url != self.lesson_url:
-                logging.info(f"Redirected to {driver.current_url}. Navigating back to lesson page: {self.lesson_url}")
-                driver.get(self.lesson_url)
-                WebDriverWait(driver, 10).until(lambda d: d.current_url == self.lesson_url)
-        except Exception as e:
-            logging.warning(
-                "Authentication might have failed. Current URL is '{}'. Exception: {}".format(
-                    driver.current_url, e
-                )
-            )
 
     def __pass_asvz_login_portal(self, driver):
         """
@@ -853,7 +890,7 @@ class AsvzEnroller:
         flow).
         """
         try:
-            WebDriverWait(driver, 15).until(
+            WebDriverWait(driver, 60).until(
                 EC.presence_of_element_located((By.XPATH, ASVZ_LOGIN_PORTAL_SECTION_XPATH))
             )
         except TimeoutException:
@@ -868,7 +905,7 @@ class AsvzEnroller:
                 logging.debug("Could not expand the Switch_AAI/ASVZ-ID section")
 
         try:
-            WebDriverWait(driver, 10).until(
+            WebDriverWait(driver, 30).until(
                 EC.element_to_be_clickable((By.XPATH, ASVZ_LOGIN_PORTAL_OPTION_XPATH))
             ).click()
             logging.debug("Selected 'Switch_AAI/ASVZ-ID' on the ASVZ login portal")
@@ -977,7 +1014,7 @@ class AsvzEnroller:
             return EC.element_to_be_clickable(consent)(d)
 
         try:
-            ready = WebDriverWait(driver, 15).until(consent_button_ready)
+            ready = WebDriverWait(driver, 40).until(consent_button_ready)
         except TimeoutException:
             logging.debug("No attribute-release consent page detected")
             return

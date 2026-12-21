@@ -1,0 +1,123 @@
+#!/bin/sh
+# Pull the latest repository state, rebuild the bot image and converge the
+# docker compose services.
+#
+# Intended to be run periodically (e.g. from Synology Task Scheduler or cron).
+# One-shot lesson containers that exited successfully are skipped, so lessons
+# are not re-run on every invocation. Failed one-shot containers are retried a
+# limited number of times.
+set -eu
+
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+REPO_DIR="${ASVZ_BOT_DIR:-$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)}"
+STATE_DIR="$REPO_DIR/.deploy-state"
+MAX_RETRIES="${ASVZ_DEPLOY_MAX_RETRIES:-3}"
+IMAGE="asvz-bot:latest"
+
+export PATH="/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
+cd "$REPO_DIR"
+
+if ! command -v docker >/dev/null 2>&1; then
+    echo "[deploy] ERROR: docker not found in PATH" >&2
+    exit 1
+fi
+
+if docker compose version >/dev/null 2>&1; then
+    COMPOSE="docker compose"
+elif command -v docker-compose >/dev/null 2>&1; then
+    COMPOSE="docker-compose"
+else
+    echo "[deploy] ERROR: docker compose/docker-compose not found" >&2
+    exit 1
+fi
+
+if [ ! -f "$REPO_DIR/env-files/credentials.env" ]; then
+    echo "[deploy] ERROR: $REPO_DIR/env-files/credentials.env is missing." >&2
+    exit 1
+fi
+
+if [ "${ASVZ_SKIP_GIT:-0}" != "1" ]; then
+    if ! command -v git >/dev/null 2>&1; then
+        echo "[deploy] ERROR: git not found. Install Git or set ASVZ_SKIP_GIT=1." >&2
+        exit 1
+    fi
+    echo "[deploy] Pulling latest changes..."
+    git -c safe.directory="$REPO_DIR" pull --ff-only
+fi
+
+echo "[deploy] Building image $IMAGE..."
+docker build -t "$IMAGE" .
+
+mkdir -p "$STATE_DIR"
+
+services_to_start=""
+force_recreate=""
+
+add_service() {
+    service="$1"
+    cid="$2"
+
+    if [ -n "$cid" ]; then
+        container_image=$(docker inspect -f '{{.Image}}' "$cid")
+        local_image=$(docker image inspect -f '{{.Id}}' "$IMAGE")
+        if [ "$container_image" != "$local_image" ]; then
+            force_recreate="$force_recreate $service"
+            return
+        fi
+    fi
+
+    services_to_start="$services_to_start $service"
+}
+
+for service in $($COMPOSE config --services); do
+    cid=$($COMPOSE ps -a -q "$service" 2>/dev/null || true)
+
+    if [ -z "$cid" ]; then
+        echo "[deploy] $service: container missing -> starting"
+        rm -f "$STATE_DIR/$service.retries"
+        add_service "$service" ""
+        continue
+    fi
+
+    state=$(docker inspect -f '{{.State.Status}}' "$cid")
+    exit_code=$(docker inspect -f '{{.State.ExitCode}}' "$cid")
+    restart_policy=$(docker inspect -f '{{.HostConfig.RestartPolicy.Name}}' "$cid")
+
+    if [ "$restart_policy" = "no" ] && [ "$state" = "exited" ]; then
+        if [ "$exit_code" = "0" ]; then
+            echo "[deploy] $service: completed successfully -> skipping"
+            rm -f "$STATE_DIR/$service.retries"
+            continue
+        fi
+
+        retries=$(cat "$STATE_DIR/$service.retries" 2>/dev/null || echo 0)
+        case "$retries" in
+            ''|*[!0-9]*) retries=0 ;;
+        esac
+        if [ "$retries" -ge "$MAX_RETRIES" ]; then
+            echo "[deploy] $service: exited with $exit_code, retry limit ($MAX_RETRIES) reached -> skipping"
+            continue
+        fi
+
+        retries=$((retries + 1))
+        echo "$retries" > "$STATE_DIR/$service.retries"
+        echo "[deploy] $service: exited with $exit_code -> retry $retries/$MAX_RETRIES"
+        add_service "$service" "$cid"
+        continue
+    fi
+
+    echo "[deploy] $service: state=$state -> ensuring up to date"
+    add_service "$service" "$cid"
+done
+
+if [ -n "$services_to_start" ]; then
+    # shellcheck disable=SC2086
+    $COMPOSE up -d --no-build --remove-orphans $services_to_start
+fi
+
+if [ -n "$force_recreate" ]; then
+    # shellcheck disable=SC2086
+    $COMPOSE up -d --no-build --force-recreate --remove-orphans $force_recreate
+fi
+
+echo "[deploy] Done."
