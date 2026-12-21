@@ -582,8 +582,9 @@ class AsvzEnroller:
                 )
 
                 # Sleep directly until shortly before the window opens instead of
-                # waking up every second.
-                reactor_start = self.enrollment_start - timedelta(milliseconds=100)
+                # waking up every second. Start the in-browser poll a few seconds
+                # early so no WebDriver round-trip is needed at the critical moment.
+                reactor_start = self.enrollment_start - timedelta(seconds=5)
                 sleep_seconds = (reactor_start - datetime.now()).total_seconds()
                 if sleep_seconds > 0:
                     time.sleep(sleep_seconds)
@@ -613,15 +614,6 @@ class AsvzEnroller:
                     f"Target Time: {self.enrollment_start.strftime('%H:%M:%S.%f')[:-3]}"
                 )
 
-                # Wait until T-0.1s to start the reactor
-                waittime = self.enrollment_start - timedelta(milliseconds=100)
-                wait_seconds = (waittime - datetime.now()).total_seconds()
-                if wait_seconds > 0:
-                    logging.info(
-                        f"Waiting for reactor start: {waittime.strftime('%H:%M:%S.%f')[:-3]}"
-                    )
-                    time.sleep(wait_seconds)
-
                 logging.info("Engaging Reactor. Polling for button in browser...")
 
                 clicked = False
@@ -645,7 +637,7 @@ class AsvzEnroller:
                     if remaining <= 0:
                         break
                     result = self.__click_register_when_ready(
-                        driver, min(2.0, remaining), poll_interval_ms=10
+                        driver, min(30.0, remaining), poll_interval_ms=5
                     )
 
                     if result:

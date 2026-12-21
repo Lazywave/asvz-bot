@@ -159,6 +159,9 @@ it in DSM under **Control Panel → Terminal & SNMP → Enable SSH service** (po
    - Enable the task and save. Check `deploy.log` for the first runs. If the
      task does not appear to run, verify that the task is enabled, its user is
      `root`, and the path uses `asvz_bot`.
+   - `deploy.sh` writes a timestamp at the start of each run and rotates
+     `deploy.log` to `deploy.log.1` once it exceeds 1 MiB (override with
+     `ASVZ_DEPLOY_LOG_MAX_BYTES`), so the log stays bounded.
 
 If you prefer not to run Git on the NAS, sync this folder with Synology Drive
 and run the task with `ASVZ_SKIP_GIT=1` in front of the command.

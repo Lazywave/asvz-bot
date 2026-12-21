@@ -13,9 +13,23 @@ REPO_DIR="${ASVZ_BOT_DIR:-$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)}"
 STATE_DIR="$REPO_DIR/.deploy-state"
 MAX_RETRIES="${ASVZ_DEPLOY_MAX_RETRIES:-3}"
 IMAGE="asvz-bot:latest"
+LOG_FILE="${ASVZ_DEPLOY_LOG:-$REPO_DIR/deploy.log}"
+MAX_LOG_BYTES="${ASVZ_DEPLOY_LOG_MAX_BYTES:-1048576}"
 
 export PATH="/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 cd "$REPO_DIR"
+
+# Keep deploy.log bounded (one backup). Safe while the scheduler appends to it.
+if [ -f "$LOG_FILE" ]; then
+    log_size=$(wc -c < "$LOG_FILE" 2>/dev/null || echo 0)
+    case "$log_size" in
+        ''|*[!0-9]*) log_size=0 ;;
+    esac
+    if [ "$log_size" -ge "$MAX_LOG_BYTES" ]; then
+        cp "$LOG_FILE" "$LOG_FILE.1" 2>/dev/null || true
+        : > "$LOG_FILE" 2>/dev/null || true
+    fi
+fi
 
 if ! command -v docker >/dev/null 2>&1; then
     echo "[deploy] ERROR: docker not found in PATH" >&2
@@ -49,6 +63,8 @@ if [ ! -f "$REPO_DIR/env-files/credentials.env" ]; then
     echo "[deploy] ERROR: $REPO_DIR/env-files/credentials.env is missing." >&2
     exit 1
 fi
+
+echo "[deploy] ===== Run at $(date '+%Y-%m-%d %H:%M:%S') ====="
 
 if [ "${ASVZ_SKIP_GIT:-0}" != "1" ]; then
     if ! command -v git >/dev/null 2>&1; then
