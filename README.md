@@ -134,9 +134,17 @@ it in DSM under **Control Panel → Terminal & SNMP → Enable SSH service** (po
    - If the NAS already has old untracked `.env` files in `env-files/`, move
      them aside before pulling this change for the first time: the lesson
      configs are tracked in git, so Git will refuse to overwrite untracked files.
-3. Test the script manually:
+3. Test the script manually. Docker access requires root, so use `sudo`:
    ```bash
-   /bin/sh /volume1/docker/asvz_bot/scripts/deploy.sh
+   sudo /bin/sh /volume1/docker/asvz_bot/scripts/deploy.sh
+   ```
+   If you want `lesson.sh` to trigger remote deploys over SSH without a
+   password prompt, allow passwordless sudo for this exact script (replace
+   `Lazywave` with your NAS username):
+   ```bash
+   sudo visudo
+   # add at the end:
+   Lazywave ALL=(root) NOPASSWD: /bin/sh /volume1/docker/asvz_bot/scripts/deploy.sh
    ```
 4. Open **Control Panel → Task Scheduler → Create → Scheduled Task →
    User-defined script**.
@@ -148,7 +156,9 @@ it in DSM under **Control Panel → Terminal & SNMP → Enable SSH service** (po
      ```sh
      /bin/sh /volume1/docker/asvz_bot/scripts/deploy.sh >> /volume1/docker/asvz_bot/deploy.log 2>&1
      ```
-   - Enable the task and save. Check `deploy.log` for the first runs.
+   - Enable the task and save. Check `deploy.log` for the first runs. If the
+     task does not appear to run, verify that the task is enabled, its user is
+     `root`, and the path uses `asvz_bot`.
 
 If you prefer not to run Git on the NAS, sync this folder with Synology Drive
 and run the task with `ASVZ_SKIP_GIT=1` in front of the command.

@@ -22,6 +22,20 @@ if ! command -v docker >/dev/null 2>&1; then
     exit 1
 fi
 
+if ! docker info >/dev/null 2>&1; then
+    if [ "$(id -u)" -ne 0 ] && command -v sudo >/dev/null 2>&1; then
+        SCRIPT_PATH="$SCRIPT_DIR/$(basename -- "$0")"
+        echo "[deploy] Docker daemon requires elevated privileges; retrying via sudo -n..."
+        if sudo -n /bin/sh "$SCRIPT_PATH" "$@"; then
+            exit 0
+        fi
+        echo "[deploy] ERROR: sudo -n failed. Either run manually with 'sudo sh $SCRIPT_PATH' or allow passwordless sudo for this script." >&2
+        exit 1
+    fi
+    echo "[deploy] ERROR: no permission to access Docker daemon. Run as root or with sudo." >&2
+    exit 1
+fi
+
 if docker compose version >/dev/null 2>&1; then
     COMPOSE="docker compose"
 elif command -v docker-compose >/dev/null 2>&1; then
