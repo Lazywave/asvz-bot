@@ -1,0 +1,13 @@
+.git
+.venv
+src/.venv
+src/bot_env
+src/bot-env
+src/.asvz-bot.json
+env-files/credentials.env
+.deploy-state
+.deploy.env
+*.log
+*.png
+__pycache__
+.pytest_cache

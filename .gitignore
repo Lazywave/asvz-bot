@@ -18,6 +18,7 @@ src/bot_env
 
 # scripts
 *.sh
+!lesson.sh
 !scripts/*.sh
 
 # Editor configuration
@@ -45,6 +46,7 @@ env-files/credentials.env
 
 # Deployment state created by scripts/deploy.sh
 .deploy-state
+.nas-deploy.env
 
 # Pytest
 .pytest_cache

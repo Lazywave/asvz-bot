@@ -12,46 +12,6 @@ services:
     restart: unless-stopped
 
   # One-off single lessons: wait for the enrollment window, enroll once, exit.
-  single-lesson-798954:
-    container_name: single-lesson-798954
-    image: asvz-bot
-    build:
-      context: .
-    env_file:
-      - env-files/credentials.env
-      - env-files/single-lesson-798954.env
-    restart: "no"
-
-  single-lesson-779806:
-    container_name: single-lesson-779806
-    image: asvz-bot
-    build:
-      context: .
-    env_file:
-      - env-files/credentials.env
-      - env-files/single-lesson-779806.env
-    restart: "no"
-
-  single-lesson-798751:
-    container_name: single-lesson-798751
-    image: asvz-bot
-    build:
-      context: .
-    env_file:
-      - env-files/credentials.env
-      - env-files/single-lesson-798751.env
-    restart: "no"
-
-  single-lesson-777767:
-    container_name: single-lesson-777767
-    image: asvz-bot
-    build:
-      context: .
-    env_file:
-      - env-files/credentials.env
-      - env-files/single-lesson-777767.env
-    restart: "no"
-
   single-lesson-798161:
     container_name: single-lesson-798161
     image: asvz-bot

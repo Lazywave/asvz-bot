@@ -20,52 +20,74 @@ This repo contains a script to automatically enroll to ASVZ lessons.
   ETH uses own login (*nethz* + password).
   ASVZ uses own login (*ASVZ-ID* + password).
 
-## Run
+## Local Python setup
+
+A local virtual environment is only needed if you run the bot directly from
+source. The Docker/NAS workflow and the maintenance scripts
+(`scripts/prune_lessons.py`, `scripts/add_lesson.py`) only use the Python
+standard library, so a local `.venv` is optional.
+
+If you do want to run from source:
+
+```bash
+python3 -m venv .venv
+# Windows: .venv\Scripts\activate
+source .venv/bin/activate
+python -m pip install -r src/requirements.txt
+```
+
+## Add a single lesson
+
+From the repository folder:
+
+```bash
+./lesson.sh 797114
+```
+
+`lesson.sh` does everything:
+
+1. creates `env-files/single-lesson-<ID>.env` and adds the service to
+   `docker-compose.yaml`,
+2. commits and pushes the change,
+3. optionally triggers the deploy script on the NAS via SSH.
+
+For instant deploys, create `.nas-deploy.env` in the repository root (it is
+gitignored):
+
+```dotenv
+ASVZ_NAS_SSH=your_admin_user@100.71.153.119
+ASVZ_NAS_REPO=/volume1/docker/asvz_bot
+```
+
+Without that file the command still commits and pushes; the NAS Task Scheduler
+will pick up the change on its next run. Use
+`./lesson.sh <ID> --no-push --no-deploy` to only update files locally.
+
+## Run locally from source
 
 ### Prerequisites
 
-You need to install the following:
-
 - [Python 3](https://www.python.org/downloads/)
 - [Firefox](https://www.firefox.com/en-US/browsers/desktop/)
-
-### First time
-
-```bash
-cd src
-python3 -m pip install virtualenv
-python3 -m venv .venv
-source .venv/bin/activate
-python3 -m pip install -r requirements.txt
-python3 asvz_bot.py -h
-```
-
-### After the first time
-
-```bash
-cd src
-source .venv/bin/activate
-python3 asvz_bot.py -h
-```
 
 ### Examples
 
 Enroll by lesson ID and save credentials (locally in `.asvz-bot.json`)
 
 ```bash
-python3 asvz_bot.py --organisation "ETH" --username "your_username" --save-credentials lesson 196346
+python src/asvz_bot.py --organisation "ETH" --username "your_username" --save-credentials lesson 196346
 ```
 
 Enroll by lesson ID and use saved credentials
 
 ```bash
-python3 asvz_bot.py lesson 196346
+python src/asvz_bot.py lesson 196346
 ```
 
 Enroll by lesson attributes and use saved credentials
 
 ```bash
-python3 asvz_bot.py training \
+python src/asvz_bot.py training \
   --weekday "Mo" \
   --start-time "18:15" \
   --trainer "Karin Hollenstein" \
@@ -89,14 +111,16 @@ python3 asvz_bot.py training \
    docker compose up --build -d
    ```
 
-Multiple recurring events and single lessons are supported by adding a new env file under `env-files/` and a matching service in `docker-compose.yaml`.
+Multiple recurring events and single lessons are supported by adding a new env
+file under `env-files/` and a matching service in `docker-compose.yaml` (or use
+`./lesson.sh`).
 
 ## Automatic updates on Synology NAS
 
-`scripts/deploy.sh` pulls the latest changes, rebuilds the image, starts new
-services and skips one-shot lesson containers that already completed
-successfully. Failed one-shot containers are retried up to 3 times (override
-with `ASVZ_DEPLOY_MAX_RETRIES`).
+`scripts/deploy.sh` runs **on the NAS** and is responsible for pulling the latest
+changes, rebuilding the image, starting new services and skipping one-shot
+lesson containers that already completed successfully. Failed one-shot
+containers are retried up to 3 times (override with `ASVZ_DEPLOY_MAX_RETRIES`).
 
 The DSM web interface on port 5000 is not an SSH endpoint. To use SSH, enable
 it in DSM under **Control Panel → Terminal & SNMP → Enable SSH service** (port
@@ -126,12 +150,15 @@ it in DSM under **Control Panel → Terminal & SNMP → Enable SSH service** (po
      ```
    - Enable the task and save. Check `deploy.log` for the first runs.
 
-Committing a new `single-lesson-<ID>.env` and its service entry to git is then
-enough for the NAS to pick it up on the next scheduled run. Completed lessons
-are skipped.
-
 If you prefer not to run Git on the NAS, sync this folder with Synology Drive
 and run the task with `ASVZ_SKIP_GIT=1` in front of the command.
+
+### Recurring lessons and cancellations
+
+Recurring training containers no longer crash when a lesson is cancelled. If
+the next occurrence cannot be found or the lesson page is unavailable, the bot
+logs the error and retries later instead of exiting. The retry interval defaults
+to 6 hours and can be configured with `ASVZ_RECURRING_RETRY_MINUTES`.
 
 ### Prune old single lessons
 
@@ -141,11 +168,6 @@ file, Compose service, and any leftover container). Run it locally before
 pushing:
 
 ```bash
-python3 scripts/prune_lessons.py
-# or preview only:
-python3 scripts/prune_lessons.py --dry-run
+python scripts/prune_lessons.py --dry-run
+python scripts/prune_lessons.py
 ```
-
-## Make commands
-
-You can also use make commands. Get an overview of the commands with `make help`.

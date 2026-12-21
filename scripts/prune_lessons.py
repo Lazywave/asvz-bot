@@ -2,29 +2,29 @@
 """Remove single-lesson configs whose lesson has already taken place.
 
 Checks every ``single-lesson-*`` service in ``docker-compose.yaml`` against
-ASVZ, removes the service block and its env file when the lesson start is in
-the past, and also removes orphaned ``env-files/single-lesson-*.env`` files
-that are no longer referenced in compose.
+the ASVZ lessons API, removes the service block and its env file when the
+lesson start is in the past (or the lesson was cancelled), and also removes
+orphaned ``env-files/single-lesson-*.env`` files that are no longer referenced
+in compose.
 
-Run locally before committing/pushing changes:
-    python3 scripts/prune_lessons.py --dry-run
-    python3 scripts/prune_lessons.py
+Uses only the Python standard library:
+    python scripts/prune_lessons.py --dry-run
+    python scripts/prune_lessons.py
 """
 
 import argparse
+import json
 import re
 import subprocess
-import sys
+import urllib.error
+import urllib.request
 from datetime import datetime
 from pathlib import Path
 
 REPO_DIR = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(REPO_DIR / "src"))
-
-import asvz_bot  # noqa: E402
-
 COMPOSE_FILE = REPO_DIR / "docker-compose.yaml"
 ENV_DIR = REPO_DIR / "env-files"
+LESSON_API_URL = "https://schalter.asvz.ch/tn-api/api/Lessons/{lesson_id}"
 SERVICE_HEADER_RE = re.compile(r"^  ([A-Za-z0-9_.-]+):\s*$")
 ENV_FILE_LINE_RE = re.compile(r"^\s+-\s+(env-files/\S+)\s*$")
 
@@ -67,15 +67,14 @@ def read_lesson_id(env_path):
     return None
 
 
-def get_lesson_start(driver, lesson_id):
-    url = f"{asvz_bot.LESSON_BASE_URL}/tn/lessons/{lesson_id}"
-    driver.get(url)
-    driver.implicitly_wait(asvz_bot.IMPLICIT_WAIT_SECONDS)
-    if driver.execute_script(
-        "return document.getElementsByTagName('app-page-not-found').length > 0"
-    ):
-        raise asvz_bot.AsvzBotException("Lesson not found")
-    return asvz_bot.AsvzEnroller.get_lesson_start_time(driver)
+def fetch_lesson(lesson_id):
+    request = urllib.request.Request(
+        LESSON_API_URL.format(lesson_id=lesson_id),
+        headers={"Accept": "application/json"},
+    )
+    with urllib.request.urlopen(request, timeout=20) as response:
+        payload = json.load(response)
+    return payload.get("data", payload)
 
 
 def main():
@@ -120,35 +119,33 @@ def main():
     to_remove_services = {}
     to_remove_env_files = []
 
-    if lesson_services:
-        geckodriver = asvz_bot.get_geckodriver_path()
-        driver = asvz_bot.AsvzEnroller.get_driver(geckodriver, headless=True)
+    for service, env_path, start, end in lesson_services:
+        lesson_id = read_lesson_id(env_path)
+        if not lesson_id:
+            print(f"[skip] {service}: no ASVZ_LESSON_ID in {env_path.name}")
+            continue
         try:
-            for service, env_path, start, end in lesson_services:
-                lesson_id = read_lesson_id(env_path)
-                if not lesson_id:
-                    print(f"[skip] {service}: no ASVZ_LESSON_ID in {env_path.name}")
-                    continue
-                try:
-                    lesson_start = get_lesson_start(driver, lesson_id)
-                except Exception as exc:
-                    print(f"[warn] {service}: could not read lesson {lesson_id}: {exc}")
-                    continue
+            lesson = fetch_lesson(lesson_id)
+            lesson_start = datetime.fromisoformat(lesson["starts"])
+        except (urllib.error.URLError, KeyError, ValueError) as exc:
+            print(f"[warn] {service}: could not read lesson {lesson_id}: {exc}")
+            continue
 
-                if lesson_start < datetime.now():
-                    print(
-                        f"[prune] {service}: lesson {lesson_id} started "
-                        f"{lesson_start.strftime('%d.%m.%Y %H:%M')}"
-                    )
-                    to_remove_services[service] = (start, end)
-                    to_remove_env_files.append(env_path)
-                else:
-                    print(
-                        f"[keep] {service}: lesson {lesson_id} starts "
-                        f"{lesson_start.strftime('%d.%m.%Y %H:%M')}"
-                    )
-        finally:
-            driver.quit()
+        cancelled = lesson.get("cancellationDate") is not None
+        if lesson_start < datetime.now().astimezone() or cancelled:
+            reason = (
+                "cancelled"
+                if cancelled
+                else (f"started {lesson_start.strftime('%d.%m.%Y %H:%M')}")
+            )
+            print(f"[prune] {service}: lesson {lesson_id} {reason}")
+            to_remove_services[service] = (start, end)
+            to_remove_env_files.append(env_path)
+        else:
+            print(
+                f"[keep] {service}: lesson {lesson_id} starts "
+                f"{lesson_start.strftime('%d.%m.%Y %H:%M')}"
+            )
 
     # Remove env files no longer referenced by any compose service.
     referenced_paths = {
